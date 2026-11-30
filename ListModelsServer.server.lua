@@ -22,9 +22,15 @@ local COLORS = {
 	danger = Color3.fromRGB(220, 60, 60),
 }
 
--- Add/remove words here to control what shows up.
+-- Cars: any model whose name starts with this is included automatically.
+local CAR_PREFIX = "Junkyard_"
+
+-- Extra keywords that also count as cars (optional).
 local CAR_KEYWORDS = {
-	"mizora","mt7",
+	"car", "vehicle", "truck", "bus", "van", "suv", "sedan", "coupe", "convertible",
+	"bike", "motorcycle", "motorbike", "scooter", "boat", "ship", "plane", "airplane",
+	"seaplane", "aircraft", "helicopter", "jet", "tank", "trailer", "ambulance", "taxi",
+	"limo", "kart", "atv", "snowmobile", "racecar", "sportscar",
 }
 
 local BUILDING_KEYWORDS = {
@@ -47,11 +53,18 @@ local function matchesKeywords(name, keywords)
 	return false
 end
 
+local function matchesCategory(name, keywords, prefix)
+	if prefix and name:lower():sub(1, #prefix) == prefix:lower() then
+		return true
+	end
+	return matchesKeywords(name, keywords)
+end
+
 -- Skips sub-models when the parent already matches (fewer duplicates).
-local function hasMatchingModelAncestor(model, keywords)
+local function hasMatchingModelAncestor(model, keywords, prefix)
 	local ancestor = model.Parent
 	while ancestor and ancestor ~= workspace do
-		if ancestor:IsA("Model") and matchesKeywords(ancestor.Name, keywords) then
+		if ancestor:IsA("Model") and matchesCategory(ancestor.Name, keywords, prefix) then
 			return true
 		end
 		ancestor = ancestor.Parent
@@ -59,12 +72,12 @@ local function hasMatchingModelAncestor(model, keywords)
 	return false
 end
 
-local function findModels(keywords)
+local function findModels(keywords, prefix)
 	local found = {}
 	for _, instance in ipairs(workspace:GetDescendants()) do
 		if instance:IsA("Model")
-			and matchesKeywords(instance.Name, keywords)
-			and not hasMatchingModelAncestor(instance, keywords) then
+			and matchesCategory(instance.Name, keywords, prefix)
+			and not hasMatchingModelAncestor(instance, keywords, prefix) then
 			table.insert(found, instance)
 		end
 	end
@@ -418,11 +431,11 @@ local function refreshPanel()
 			end)
 		end
 	elseif activeCategory == "cars" then
-		local cars = findModels(CAR_KEYWORDS)
+		local cars = findModels(CAR_KEYWORDS, CAR_PREFIX)
 		carsSection.Text = "Cars (" .. #cars .. ")"
 
 		if #cars == 0 then
-			addEmptyRow("No cars found — check the keyword list.")
+			addEmptyRow("No cars found — check the prefix/keyword list.")
 		end
 
 		for _, model in ipairs(cars) do
@@ -640,7 +653,7 @@ end)
 
 -- Initial counts
 playersSection.Text = "Players (" .. #Players:GetPlayers() .. ")"
-carsSection.Text = "Cars (" .. #findModels(CAR_KEYWORDS) .. ")"
+carsSection.Text = "Cars (" .. #findModels(CAR_KEYWORDS, CAR_PREFIX) .. ")"
 buildingsSection.Text = "Buildings (" .. #findModels(BUILDING_KEYWORDS) .. ")"
 
 gui.Parent = playerGui
