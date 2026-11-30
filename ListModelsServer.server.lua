@@ -1,4 +1,4 @@
--- Customer Job Recon
+-- Customer Job Recon · split copy
 print("[CJRecon] loading")
 
 local Players = game:GetService("Players")
@@ -12,6 +12,8 @@ local old = playerGui:FindFirstChild("CJReconGui")
 if old then old:Destroy() end
 
 local MAX_LINES = 2000
+local CHUNK_CHARS = 1400
+local MAX_PARTS = 6
 
 -- ============ serializer ============
 local function ser(value, depth, seen)
@@ -68,7 +70,7 @@ local C = {
 	line = Color3.fromRGB(66, 66, 78),
 }
 
-local W, H = 560, 560
+local W, H = 560, 600
 
 -- ============ shell ============
 local gui = Instance.new("ScreenGui")
@@ -76,7 +78,7 @@ gui.Name = "CJReconGui"
 gui.ResetOnSpawn = false
 
 local win = Instance.new("Frame")
-win.Position = UDim2.new(0, 40, 0, 70)
+win.Position = UDim2.new(0, 40, 0, 50)
 win.Size = UDim2.fromOffset(W, H)
 win.BackgroundColor3 = C.bg
 win.BorderSizePixel = 0
@@ -168,25 +170,43 @@ local uPad = Instance.new("UIPadding", uuidBox)
 uPad.PaddingLeft = UDim.new(0, 8)
 uPad.PaddingRight = UDim.new(0, 8)
 
-local y1, y2 = 68, 96
+local y1, y2, y3 = 68, 96, 124
 
 local runBtn = makeButton("Run all", 10, y1, 86, C.accent)
 local eventsBtn = makeButton("Events", 100, y1, 86)
 local sharedBtn = makeButton("Shared", 190, y1, 86)
 local scriptsBtn = makeButton("Scripts", 280, y1, 86)
 local dataBtn = makeButton("PlayerData", 370, y1, 86)
-local copyBtn = makeButton("Copy", 460, y1, 90, C.accent)
+local copyBtn = makeButton("Copy all", 460, y1, 90, C.accent)
 
 local previewBtn = makeButton("Preview", 10, y2, 86)
 local destBtn = makeButton("Dest", 100, y2, 86)
-local rawBtn = makeButton("Raw text", 190, y2, 86)
+local rawBtn = makeButton("Raw", 190, y2, 86)
 local clearBtn = makeButton("Clear", 280, y2, 86)
 local stopBtn = makeButton("TERMINATE", 370, y2, 180, Color3.fromRGB(120, 40, 40))
 
+local splitLabel = Instance.new("TextLabel")
+splitLabel.Text = "split"
+splitLabel.Position = UDim2.fromOffset(10, y3)
+splitLabel.Size = UDim2.fromOffset(66, 24)
+splitLabel.BackgroundTransparency = 1
+splitLabel.Font = Enum.Font.GothamBold
+splitLabel.TextSize = 10
+splitLabel.TextXAlignment = Enum.TextXAlignment.Left
+splitLabel.TextColor3 = C.muted
+splitLabel.Parent = win
+
+local partButtons = {}
+for i = 1, MAX_PARTS do
+	local b = makeButton("P" .. i, 84 + (i - 1) * 78, y3, 74)
+	b.TextColor3 = C.muted
+	partButtons[i] = b
+end
+
 -- ============ output ============
 local scroller = Instance.new("ScrollingFrame")
-scroller.Position = UDim2.fromOffset(10, 126)
-scroller.Size = UDim2.new(1, -20, 1, -136)
+scroller.Position = UDim2.fromOffset(10, 156)
+scroller.Size = UDim2.new(1, -20, 1, -166)
 scroller.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
 scroller.BorderSizePixel = 0
 scroller.ScrollBarThickness = 4
@@ -258,13 +278,9 @@ local function tryClipboard(text)
 		if ok then
 			if type(getclipboard) == "function" then
 				local ok2, got = pcall(getclipboard)
-				if ok2 and type(got) == "string" then
-					if got == text then
-						return true
-					end
-					if #got > 0 and got:sub(1, 100) == text:sub(1, 100) then
-						return true
-					end
+				if ok2 and type(got) == "string" and #got > 0
+					and (got == text or got:sub(1, 100) == text:sub(1, 100)) then
+					return true
 				end
 			else
 				return true
@@ -274,16 +290,74 @@ local function tryClipboard(text)
 	return false
 end
 
-local function saveFile(text)
-	if type(writefile) ~= "function" then
-		return false
+local function saveFile(text, index)
+	local name = index and ("customer_job_recon_part" .. index .. ".txt") or "customer_job_recon.txt"
+	if type(writefile) == "function" then
+		return pcall(writefile, name, text)
 	end
-	local ok = pcall(writefile, "customer_job_recon.txt", text)
-	return ok
+	return false
 end
 
--- ============ manual copy overlay ============
-local function showRaw(text)
+-- ============ chunking ============
+local chunks = {}
+
+local function buildChunks(forceParts)
+	local total = 0
+	for _, l in ipairs(lines) do
+		total = total + #l + 1
+	end
+	if total == 0 then
+		chunks = {}
+		return 0
+	end
+
+	local count = forceParts or math.clamp(math.ceil(total / CHUNK_CHARS), 1, MAX_PARTS)
+	local per = math.ceil(total / count)
+
+	local raw = {}
+	local current, size = {}, 0
+
+	for _, l in ipairs(lines) do
+		if size + #l + 1 > per and #current > 0 then
+			raw[#raw + 1] = table.concat(current, "\n")
+			current = {}
+			size = 0
+		end
+		current[#current + 1] = l
+		size = size + #l + 1
+	end
+	if #current > 0 then
+		raw[#raw + 1] = table.concat(current, "\n")
+	end
+
+	local n = #raw
+	chunks = {}
+	for i, body in ipairs(raw) do
+		chunks[i] = ("===== PART %d/%d =====\n"):format(i, n) .. body
+	end
+
+	return n
+end
+
+local function refreshPartButtons()
+	local n = #chunks
+	for i, b in ipairs(partButtons) do
+		if chunks[i] then
+			b.Visible = true
+			b.Text = "P" .. i .. "·" .. #chunks[i]
+			b.TextColor3 = C.text
+			b.BackgroundColor3 = C.surface
+		else
+			b.Visible = i <= math.max(n, 1) or false
+			b.Text = "P" .. i
+			b.TextColor3 = Color3.fromRGB(80, 80, 90)
+			b.BackgroundColor3 = Color3.fromRGB(34, 34, 40)
+		end
+	end
+end
+
+-- ============ manual overlay ============
+local function showRaw(text, label)
 	local overlay = Instance.new("Frame")
 	overlay.Name = "RawOverlay"
 	overlay.Size = UDim2.fromScale(1, 1)
@@ -295,7 +369,7 @@ local function showRaw(text)
 
 	local box = Instance.new("TextBox")
 	box.Position = UDim2.fromOffset(10, 10)
-	box.Size = UDim2.new(1, -20, 1, -78)
+	box.Size = UDim2.new(1, -20, 1, -80)
 	box.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
 	box.BorderSizePixel = 0
 	box.TextColor3 = C.text
@@ -313,19 +387,19 @@ local function showRaw(text)
 	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
 
 	local hint = Instance.new("TextLabel")
-	hint.Position = UDim2.fromOffset(10, 1, -64)
+	hint.Position = UDim2.fromOffset(10, 1, -66)
 	hint.Size = UDim2.new(1, -20, 0, 18)
 	hint.BackgroundTransparency = 1
-	hint.Font = Enum.Font.Gotham
+	hint.Font = Enum.Font.GothamBold
 	hint.TextSize = 10
 	hint.TextXAlignment = Enum.TextXAlignment.Left
-	hint.TextColor3 = C.muted
-	hint.Text = "click the box, Ctrl+A, Ctrl+C"
+	hint.TextColor3 = C.text
+	hint.Text = (label or "raw") .. " · click box, Ctrl+A, Ctrl+C"
 	hint.ZIndex = 41
 	hint.Parent = overlay
 
 	local hint2 = Instance.new("TextLabel")
-	hint2.Position = UDim2.fromOffset(10, 1, -46)
+	hint2.Position = UDim2.fromOffset(10, 1, -48)
 	hint2.Size = UDim2.new(1, -20, 0, 14)
 	hint2.BackgroundTransparency = 1
 	hint2.Font = Enum.Font.Gotham
@@ -368,13 +442,7 @@ local function showRaw(text)
 
 	close.MouseButton1Click:Connect(function() overlay:Destroy() end)
 	copy2.MouseButton1Click:Connect(function()
-		if tryClipboard(text) then
-			copy2.Text = "Copied"
-		elseif saveFile(text) then
-			copy2.Text = "Saved"
-		else
-			copy2.Text = "Use Ctrl+A"
-		end
+		copy2.Text = tryClipboard(text) and "Copied" or "Use Ctrl+A"
 	end)
 
 	box:CaptureFocus()
@@ -526,8 +594,11 @@ local function runAll()
 	probeDest()
 	if not running then return end
 	emit("")
-	emit("=== DONE — press Copy ===")
-	status.Text = "done"
+	emit("=== DONE ===")
+
+	local n = buildChunks()
+	refreshPartButtons()
+	status.Text = "done · " .. #lines .. " lines · " .. n .. " parts"
 	status.TextColor3 = C.ok
 end
 
@@ -545,57 +616,116 @@ local function guard(fn)
 end
 
 runBtn.MouseButton1Click:Connect(guard(runAll))
-eventsBtn.MouseButton1Click:Connect(guard(probeEvents))
-sharedBtn.MouseButton1Click:Connect(guard(probeShared))
-scriptsBtn.MouseButton1Click:Connect(guard(probeScripts))
-dataBtn.MouseButton1Click:Connect(guard(probePlayerData))
-previewBtn.MouseButton1Click:Connect(guard(probePreview))
-destBtn.MouseButton1Click:Connect(guard(probeDest))
+eventsBtn.MouseButton1Click:Connect(guard(function()
+	probeEvents()
+	buildChunks()
+	refreshPartButtons()
+end))
+sharedBtn.MouseButton1Click:Connect(guard(function()
+	probeShared()
+	buildChunks()
+	refreshPartButtons()
+end))
+scriptsBtn.MouseButton1Click:Connect(guard(function()
+	probeScripts()
+	buildChunks()
+	refreshPartButtons()
+end))
+dataBtn.MouseButton1Click:Connect(guard(function()
+	probePlayerData()
+	buildChunks()
+	refreshPartButtons()
+end))
+previewBtn.MouseButton1Click:Connect(guard(function()
+	probePreview()
+	buildChunks()
+	refreshPartButtons()
+end))
+destBtn.MouseButton1Click:Connect(guard(function()
+	probeDest()
+	buildChunks()
+	refreshPartButtons()
+end))
 
 copyBtn.MouseButton1Click:Connect(function()
 	if not running then return end
 	local text = table.concat(lines, "\n")
 	if #text == 0 then
 		status.Text = "nothing to copy"
-		status.TextColor3 = C.muted
 		return
 	end
+
+	buildChunks()
+	refreshPartButtons()
 
 	if tryClipboard(text) then
 		copyBtn.Text = "Copied ✓"
-		status.Text = "copied " .. #text .. " chars"
+		status.Text = "copied all · " .. #text .. " chars"
 		status.TextColor3 = C.ok
-		task.delay(1.5, function()
-			if copyBtn.Parent then copyBtn.Text = "Copy" end
-		end)
-		return
-	end
-
-	if saveFile(text) then
+	elseif saveFile(text) then
 		copyBtn.Text = "Saved ✓"
 		status.Text = "clipboard blocked · saved customer_job_recon.txt"
 		status.TextColor3 = C.ok
-		task.delay(1.5, function()
-			if copyBtn.Parent then copyBtn.Text = "Copy" end
-		end)
-		return
+	else
+		copyBtn.Text = "Too long"
+		status.Text = "too long · use P1–P" .. #chunks .. " below"
+		status.TextColor3 = C.bad
 	end
 
-	copyBtn.Text = "Raw"
-	status.Text = "clipboard blocked · opening manual copy"
-	status.TextColor3 = C.bad
-	showRaw(text)
+	task.delay(1.6, function()
+		if copyBtn.Parent then copyBtn.Text = "Copy all" end
+	end)
 end)
+
+for i, b in ipairs(partButtons) do
+	b.MouseButton1Click:Connect(function()
+		if not running then return end
+
+		if #chunks == 0 then
+			buildChunks()
+			refreshPartButtons()
+		end
+
+		local text = chunks[i]
+		if not text then
+			status.Text = "part " .. i .. " empty"
+			status.TextColor3 = C.muted
+			return
+		end
+
+		if tryClipboard(text) then
+			b.Text = "P" .. i .. " ✓"
+			status.Text = ("part %d/%d copied · %d chars"):format(i, #chunks, #text)
+			status.TextColor3 = C.ok
+		elseif saveFile(text, i) then
+			b.Text = "P" .. i .. " ✓"
+			status.Text = ("part %d saved to customer_job_recon_part%d.txt"):format(i, i)
+			status.TextColor3 = C.ok
+		else
+			showRaw(text, "part " .. i .. "/" .. #chunks)
+			status.Text = "part " .. i .. " too big · manual overlay"
+			status.TextColor3 = C.bad
+		end
+
+		task.delay(1.6, function()
+			if b.Parent and chunks[i] then
+				b.Text = "P" .. i .. "·" .. #chunks[i]
+			end
+		end)
+	end)
+end
 
 rawBtn.MouseButton1Click:Connect(function()
 	if not running then return end
-	showRaw(table.concat(lines, "\n"))
+	showRaw(table.concat(lines, "\n"), "full log")
 end)
 
 clearBtn.MouseButton1Click:Connect(function()
 	if not running then return end
 	lines = {}
+	chunks = {}
 	out.Text = ""
+	refreshPartButtons()
 	status.Text = "cleared"
 	status.TextColor3 = C.muted
 end)
@@ -605,6 +735,7 @@ local function terminate()
 	if not running then return end
 	running = false
 	lines = {}
+	chunks = {}
 
 	pcall(function()
 		out.Text = ""
@@ -655,8 +786,11 @@ end)
 
 -- ============ boot ============
 emit("Customer Job Recon ready")
-emit("Run all = Events + Shared + Scripts + PlayerData + Destinations")
-emit("every probe is read-only")
+emit("P1–P6 copy the log in chunks")
+emit("read-only · nothing is bought or accepted")
+
+buildChunks()
+refreshPartButtons()
 
 gui.Parent = playerGui
 print("[CJRecon] ready")
