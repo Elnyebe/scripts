@@ -1,6 +1,6 @@
 -- LocalScript
 -- Location: StarterPlayer > StarterPlayerScripts
-print("[Picker] loaded")
+print("[Junkyard] loaded")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -10,8 +10,10 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local mouse = player:GetMouse()
 
-local WINDOW_WIDTH = 380
-local WINDOW_HEIGHT = 472
+local WINDOW_WIDTH = 280
+local WINDOW_HEIGHT = 340
+local PILL_WIDTH = 196
+local PILL_HEIGHT = 46
 
 local COLORS = {
 	accent = Color3.fromRGB(90, 120, 255),
@@ -24,80 +26,27 @@ local COLORS = {
 	surfaceHover = Color3.fromRGB(58, 58, 70),
 	list = Color3.fromRGB(30, 30, 36),
 	danger = Color3.fromRGB(220, 60, 60),
+	live = Color3.fromRGB(90, 220, 130),
 }
 
-local KIND_COLORS = {
-	ClickDetector = Color3.fromRGB(255, 170, 90),
-	ProximityPrompt = Color3.fromRGB(120, 220, 140),
-}
-
-local function cleanPath(path)
-	return (path:gsub("^Workspace%.", ""))
-end
-
-local function displayName(instance)
-	local ok, full = pcall(function()
-		return instance:GetFullName()
-	end)
-	if ok and type(full) == "string" then
-		return cleanPath(full)
-	end
-	return instance.Name
-end
-
-local function createPanel(parent)
-	local p = Instance.new("ScrollingFrame")
-	p.Position = UDim2.fromOffset(0, 66)
-	p.Size = UDim2.new(1, 0, 1, -66)
-	p.BackgroundColor3 = COLORS.list
-	p.BorderSizePixel = 0
-	p.ScrollBarThickness = 4
-	p.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
-	p.CanvasSize = UDim2.new()
-	p.Parent = parent
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 10)
-	corner.Parent = p
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 6)
-	padding.PaddingBottom = UDim.new(0, 6)
-	padding.PaddingLeft = UDim.new(0, 6)
-	padding.PaddingRight = UDim.new(0, 6)
-	padding.Parent = p
-
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 4)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = p
-
-	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-		p.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 12)
-	end)
-
-	return p
-end
-
--- Root GUI (replace any previous copy)
-local existing = playerGui:FindFirstChild("ModelPickerGui")
+-- Replace any previous copy
+local existing = playerGui:FindFirstChild("JunkyardGui")
 if existing then
 	existing:Destroy()
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "ModelPickerGui"
+gui.Name = "JunkyardGui"
 gui.ResetOnSpawn = false
 
 -- Window
 local window = Instance.new("Frame")
 window.Name = "Window"
-window.AnchorPoint = Vector2.new(0.5, 0.5)
-window.Position = UDim2.fromScale(0.5, 0.5)
+window.AnchorPoint = Vector2.new(0, 0)
+window.Position = UDim2.new(0.5, -WINDOW_WIDTH / 2, 0.5, -WINDOW_HEIGHT / 2)
 window.Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT)
 window.BackgroundColor3 = COLORS.windowBottom
 window.BorderSizePixel = 0
-window.Active = true
 window.Parent = gui
 
 local windowCorner = Instance.new("UICorner")
@@ -115,874 +64,440 @@ windowStroke.Thickness = 1
 windowStroke.Transparency = 0.4
 windowStroke.Parent = window
 
--- Title
+-- Header (drag area)
+local header = Instance.new("Frame")
+header.Name = "Header"
+header.Size = UDim2.new(1, 0, 0, 50)
+header.BackgroundTransparency = 1
+header.Active = true
+header.Parent = window
+
 local title = Instance.new("TextLabel")
-title.Text = "Model Picker"
-title.Position = UDim2.fromOffset(18, 14)
-title.Size = UDim2.new(0, 240, 0, 28)
+title.Text = "Junkyard Cars"
+title.Position = UDim2.fromOffset(14, 7)
+title.Size = UDim2.new(0, 190, 0, 20)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
-title.TextSize = 24
+title.TextSize = 16
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = COLORS.text
-title.Parent = window
+title.Parent = header
 
--- Close button
+local countLabel = Instance.new("TextLabel")
+countLabel.Text = "Scanning…"
+countLabel.Position = UDim2.fromOffset(14, 27)
+countLabel.Size = UDim2.new(0, 190, 0, 14)
+countLabel.BackgroundTransparency = 1
+countLabel.Font = Enum.Font.Gotham
+countLabel.TextSize = 11
+countLabel.TextXAlignment = Enum.TextXAlignment.Left
+countLabel.TextColor3 = COLORS.muted
+countLabel.Parent = header
+
+local minimizeButton = Instance.new("TextButton")
+minimizeButton.Name = "MinimizeButton"
+minimizeButton.Text = "—"
+minimizeButton.Position = UDim2.fromOffset(WINDOW_WIDTH - 62, 13)
+minimizeButton.Size = UDim2.fromOffset(24, 24)
+minimizeButton.BackgroundColor3 = COLORS.surface
+minimizeButton.BorderSizePixel = 0
+minimizeButton.AutoButtonColor = false
+minimizeButton.Font = Enum.Font.GothamBold
+minimizeButton.TextSize = 14
+minimizeButton.TextColor3 = COLORS.muted
+minimizeButton.Parent = header
+
+local minimizeCorner = Instance.new("UICorner")
+minimizeCorner.CornerRadius = UDim.new(0, 7)
+minimizeCorner.Parent = minimizeButton
+
 local closeButton = Instance.new("TextButton")
 closeButton.Name = "CloseButton"
 closeButton.Text = "✕"
-closeButton.AnchorPoint = Vector2.new(1, 0)
-closeButton.Position = UDim2.new(1, -12, 0, 12)
-closeButton.Size = UDim2.fromOffset(30, 30)
-closeButton.BackgroundColor3 = Color3.fromRGB(45, 45, 54)
-closeButton.BackgroundTransparency = 0.35
+closeButton.Position = UDim2.fromOffset(WINDOW_WIDTH - 34, 13)
+closeButton.Size = UDim2.fromOffset(24, 24)
+closeButton.BackgroundColor3 = COLORS.surface
 closeButton.BorderSizePixel = 0
 closeButton.AutoButtonColor = false
 closeButton.Font = Enum.Font.GothamBold
-closeButton.TextSize = 15
-closeButton.TextColor3 = Color3.fromRGB(200, 200, 210)
-closeButton.Parent = window
+closeButton.TextSize = 12
+closeButton.TextColor3 = COLORS.muted
+closeButton.Parent = header
 
 local closeCorner = Instance.new("UICorner")
-closeCorner.CornerRadius = UDim.new(0, 8)
+closeCorner.CornerRadius = UDim.new(0, 7)
 closeCorner.Parent = closeButton
 
--- Restore pill
-local restoreButton = Instance.new("TextButton")
-restoreButton.Name = "RestoreButton"
-restoreButton.Text = "☰ Picker"
-restoreButton.Position = UDim2.fromOffset(16, 16)
-restoreButton.Size = UDim2.fromOffset(104, 34)
-restoreButton.BackgroundColor3 = COLORS.accent
-restoreButton.BorderSizePixel = 0
-restoreButton.AutoButtonColor = false
-restoreButton.Font = Enum.Font.GothamBold
-restoreButton.TextSize = 13
-restoreButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-restoreButton.Visible = false
-restoreButton.Parent = gui
+-- List
+local list = Instance.new("ScrollingFrame")
+list.Name = "List"
+list.Position = UDim2.fromOffset(10, 52)
+list.Size = UDim2.new(1, -20, 1, -94)
+list.BackgroundColor3 = COLORS.list
+list.BorderSizePixel = 0
+list.ScrollBarThickness = 3
+list.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
+list.CanvasSize = UDim2.new()
+list.Parent = window
 
-local restoreCorner = Instance.new("UICorner")
-restoreCorner.CornerRadius = UDim.new(0, 8)
-restoreCorner.Parent = restoreButton
+local listCorner = Instance.new("UICorner")
+listCorner.CornerRadius = UDim.new(0, 10)
+listCorner.Parent = list
 
--- Tabs
-local pickedTab = Instance.new("TextButton")
-pickedTab.Name = "PickedTab"
-pickedTab.Text = "Picked (0)"
-pickedTab.Position = UDim2.fromOffset(18, 50)
-pickedTab.Size = UDim2.fromOffset(168, 30)
-pickedTab.BackgroundColor3 = COLORS.accent
-pickedTab.BorderSizePixel = 0
-pickedTab.AutoButtonColor = false
-pickedTab.Font = Enum.Font.GothamBold
-pickedTab.TextSize = 13
-pickedTab.TextColor3 = Color3.fromRGB(255, 255, 255)
-pickedTab.Parent = window
+local listPadding = Instance.new("UIPadding")
+listPadding.PaddingTop = UDim.new(0, 5)
+listPadding.PaddingBottom = UDim.new(0, 5)
+listPadding.PaddingLeft = UDim.new(0, 5)
+listPadding.PaddingRight = UDim.new(0, 5)
+listPadding.Parent = list
 
-local pickedTabCorner = Instance.new("UICorner")
-pickedTabCorner.CornerRadius = UDim.new(0, 8)
-pickedTabCorner.Parent = pickedTab
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 3)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = list
 
-local interactionsTab = Instance.new("TextButton")
-interactionsTab.Name = "InteractionsTab"
-interactionsTab.Text = "Interactions (0)"
-interactionsTab.Position = UDim2.fromOffset(194, 50)
-interactionsTab.Size = UDim2.fromOffset(168, 30)
-interactionsTab.BackgroundColor3 = COLORS.surface
-interactionsTab.BorderSizePixel = 0
-interactionsTab.AutoButtonColor = false
-interactionsTab.Font = Enum.Font.GothamBold
-interactionsTab.TextSize = 13
-interactionsTab.TextColor3 = COLORS.muted
-interactionsTab.Parent = window
+listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	list.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 10)
+end)
 
-local interactionsTabCorner = Instance.new("UICorner")
-interactionsTabCorner.CornerRadius = UDim.new(0, 8)
-interactionsTabCorner.Parent = interactionsTab
+-- Hover readout
+local hoverLabel = Instance.new("TextLabel")
+hoverLabel.Name = "HoverReadout"
+hoverLabel.Text = "Hovering: —"
+hoverLabel.Position = UDim2.new(0, 10, 1, -36)
+hoverLabel.Size = UDim2.new(1, -20, 0, 26)
+hoverLabel.BackgroundColor3 = COLORS.surface
+hoverLabel.BackgroundTransparency = 0.35
+hoverLabel.BorderSizePixel = 0
+hoverLabel.Font = Enum.Font.Gotham
+hoverLabel.TextSize = 12
+hoverLabel.TextXAlignment = Enum.TextXAlignment.Left
+hoverLabel.TextTruncate = Enum.TextTruncate.AtEnd
+hoverLabel.TextColor3 = COLORS.muted
+hoverLabel.Parent = window
 
--- Pages
-local pickedPage = Instance.new("Frame")
-pickedPage.Position = UDim2.fromOffset(18, 88)
-pickedPage.Size = UDim2.new(1, -36, 1, -104)
-pickedPage.BackgroundTransparency = 1
-pickedPage.Parent = window
+local hoverCorner = Instance.new("UICorner")
+hoverCorner.CornerRadius = UDim.new(0, 8)
+hoverCorner.Parent = hoverLabel
 
-local interactionsPage = Instance.new("Frame")
-interactionsPage.Position = UDim2.fromOffset(18, 88)
-interactionsPage.Size = UDim2.new(1, -36, 1, -104)
-interactionsPage.BackgroundTransparency = 1
-interactionsPage.Visible = false
-interactionsPage.Parent = window
+local hoverPadding = Instance.new("UIPadding")
+hoverPadding.PaddingLeft = UDim.new(0, 10)
+hoverPadding.PaddingRight = UDim.new(0, 10)
+hoverPadding.Parent = hoverLabel
 
--- Picked page: buttons
-local pickButton = Instance.new("TextButton")
-pickButton.Name = "PickButton"
-pickButton.Text = "Pick: OFF"
-pickButton.Position = UDim2.fromOffset(0, 0)
-pickButton.Size = UDim2.fromOffset(110, 36)
-pickButton.BackgroundColor3 = COLORS.surface
-pickButton.BorderSizePixel = 0
-pickButton.AutoButtonColor = false
-pickButton.Font = Enum.Font.GothamBold
-pickButton.TextSize = 14
-pickButton.TextColor3 = COLORS.text
-pickButton.Parent = pickedPage
+-- Minimized pill
+local pill = Instance.new("Frame")
+pill.Name = "Minimized"
+pill.AnchorPoint = Vector2.new(0, 0)
+pill.Position = window.Position
+pill.Size = UDim2.fromOffset(PILL_WIDTH, PILL_HEIGHT)
+pill.BackgroundColor3 = COLORS.windowBottom
+pill.BorderSizePixel = 0
+pill.Active = true
+pill.Visible = false
+pill.Parent = gui
 
-local pickCorner = Instance.new("UICorner")
-pickCorner.CornerRadius = UDim.new(0, 9)
-pickCorner.Parent = pickButton
+local pillCorner = Instance.new("UICorner")
+pillCorner.CornerRadius = UDim.new(0, 12)
+pillCorner.Parent = pill
 
-local pickStroke = Instance.new("UIStroke")
-pickStroke.Color = Color3.fromRGB(80, 80, 94)
-pickStroke.Thickness = 1
-pickStroke.Transparency = 0.5
-pickStroke.Parent = pickButton
+local pillGradient = Instance.new("UIGradient")
+pillGradient.Color = ColorSequence.new(COLORS.windowTop, COLORS.windowBottom)
+pillGradient.Rotation = 90
+pillGradient.Parent = pill
 
-local teleportButton = Instance.new("TextButton")
-teleportButton.Name = "TeleportButton"
-teleportButton.Text = "Teleport"
-teleportButton.Position = UDim2.fromOffset(120, 0)
-teleportButton.Size = UDim2.fromOffset(110, 36)
-teleportButton.BackgroundColor3 = COLORS.surface
-teleportButton.BackgroundTransparency = 0.5
-teleportButton.BorderSizePixel = 0
-teleportButton.AutoButtonColor = false
-teleportButton.Font = Enum.Font.GothamBold
-teleportButton.TextSize = 14
-teleportButton.TextColor3 = COLORS.muted
-teleportButton.Parent = pickedPage
+local pillStroke = Instance.new("UIStroke")
+pillStroke.Color = Color3.fromRGB(70, 70, 82)
+pillStroke.Thickness = 1
+pillStroke.Transparency = 0.4
+pillStroke.Parent = pill
 
-local teleportCorner = Instance.new("UICorner")
-teleportCorner.CornerRadius = UDim.new(0, 9)
-teleportCorner.Parent = teleportButton
+local pillDot = Instance.new("Frame")
+pillDot.Position = UDim2.fromOffset(14, 18)
+pillDot.Size = UDim2.fromOffset(10, 10)
+pillDot.BackgroundColor3 = COLORS.live
+pillDot.BorderSizePixel = 0
+pillDot.Parent = pill
 
-local teleportStroke = Instance.new("UIStroke")
-teleportStroke.Color = COLORS.accent
-teleportStroke.Thickness = 1
-teleportStroke.Transparency = 0.8
-teleportStroke.Parent = teleportButton
+local pillDotCorner = Instance.new("UICorner")
+pillDotCorner.CornerRadius = UDim.new(1, 0)
+pillDotCorner.Parent = pillDot
 
-local clearButton = Instance.new("TextButton")
-clearButton.Name = "ClearButton"
-clearButton.Text = "Clear"
-clearButton.Position = UDim2.fromOffset(240, 0)
-clearButton.Size = UDim2.fromOffset(104, 36)
-clearButton.BackgroundColor3 = COLORS.surface
-clearButton.BorderSizePixel = 0
-clearButton.AutoButtonColor = false
-clearButton.Font = Enum.Font.GothamBold
-clearButton.TextSize = 14
-clearButton.TextColor3 = COLORS.muted
-clearButton.Parent = pickedPage
+local pillTitle = Instance.new("TextLabel")
+pillTitle.Text = "Junkyard Cars"
+pillTitle.Position = UDim2.fromOffset(32, 8)
+pillTitle.Size = UDim2.new(0, 110, 0, 16)
+pillTitle.BackgroundTransparency = 1
+pillTitle.Font = Enum.Font.GothamBold
+pillTitle.TextSize = 13
+pillTitle.TextXAlignment = Enum.TextXAlignment.Left
+pillTitle.TextColor3 = COLORS.text
+pillTitle.Parent = pill
 
-local clearCorner = Instance.new("UICorner")
-clearCorner.CornerRadius = UDim.new(0, 9)
-clearCorner.Parent = clearButton
+local pillCount = Instance.new("TextLabel")
+pillCount.Text = "0 cars"
+pillCount.Position = UDim2.fromOffset(32, 24)
+pillCount.Size = UDim2.new(0, 110, 0, 14)
+pillCount.BackgroundTransparency = 1
+pillCount.Font = Enum.Font.Gotham
+pillCount.TextSize = 11
+pillCount.TextXAlignment = Enum.TextXAlignment.Left
+pillCount.TextColor3 = COLORS.muted
+pillCount.Parent = pill
 
-local clearStroke = Instance.new("UIStroke")
-clearStroke.Color = Color3.fromRGB(80, 80, 94)
-clearStroke.Thickness = 1
-clearStroke.Transparency = 0.5
-clearStroke.Parent = clearButton
+local openButton = Instance.new("TextButton")
+openButton.Name = "OpenButton"
+openButton.Text = "Open"
+openButton.Position = UDim2.fromOffset(PILL_WIDTH - 46, 13)
+openButton.Size = UDim2.fromOffset(34, 20)
+openButton.BackgroundColor3 = COLORS.accent
+openButton.BorderSizePixel = 0
+openButton.AutoButtonColor = false
+openButton.Font = Enum.Font.GothamBold
+openButton.TextSize = 10
+openButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+openButton.Parent = pill
 
--- Picked page: status + list
-local pickedStatus = Instance.new("TextLabel")
-pickedStatus.Text = "Press Pick, then click a model in the world."
-pickedStatus.Position = UDim2.fromOffset(0, 44)
-pickedStatus.Size = UDim2.new(1, 0, 0, 16)
-pickedStatus.BackgroundTransparency = 1
-pickedStatus.Font = Enum.Font.Gotham
-pickedStatus.TextSize = 13
-pickedStatus.TextXAlignment = Enum.TextXAlignment.Left
-pickedStatus.TextTruncate = Enum.TextTruncate.AtEnd
-pickedStatus.TextColor3 = COLORS.muted
-pickedStatus.Parent = pickedPage
+local openCorner = Instance.new("UICorner")
+openCorner.CornerRadius = UDim.new(0, 6)
+openCorner.Parent = openButton
 
-local pickedPanel = createPanel(pickedPage)
-
--- Interactions page: buttons
-local rescanButton = Instance.new("TextButton")
-rescanButton.Name = "RescanButton"
-rescanButton.Text = "Rescan"
-rescanButton.Position = UDim2.fromOffset(0, 0)
-rescanButton.Size = UDim2.fromOffset(90, 36)
-rescanButton.BackgroundColor3 = COLORS.accent
-rescanButton.BorderSizePixel = 0
-rescanButton.AutoButtonColor = false
-rescanButton.Font = Enum.Font.GothamBold
-rescanButton.TextSize = 14
-rescanButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-rescanButton.Parent = interactionsPage
-
-local rescanCorner = Instance.new("UICorner")
-rescanCorner.CornerRadius = UDim.new(0, 9)
-rescanCorner.Parent = rescanButton
-
-local intCopyButton = Instance.new("TextButton")
-intCopyButton.Name = "InteractionsCopyButton"
-intCopyButton.Text = "Copy all"
-intCopyButton.Position = UDim2.fromOffset(100, 0)
-intCopyButton.Size = UDim2.fromOffset(90, 36)
-intCopyButton.BackgroundColor3 = COLORS.surface
-intCopyButton.BorderSizePixel = 0
-intCopyButton.AutoButtonColor = false
-intCopyButton.Font = Enum.Font.GothamBold
-intCopyButton.TextSize = 14
-intCopyButton.TextColor3 = COLORS.text
-intCopyButton.Parent = interactionsPage
-
-local intCopyCorner = Instance.new("UICorner")
-intCopyCorner.CornerRadius = UDim.new(0, 9)
-intCopyCorner.Parent = intCopyButton
-
-local intCopyStroke = Instance.new("UIStroke")
-intCopyStroke.Color = Color3.fromRGB(80, 80, 94)
-intCopyStroke.Thickness = 1
-intCopyStroke.Transparency = 0.5
-intCopyStroke.Parent = intCopyButton
-
-local interactionTeleportButton = Instance.new("TextButton")
-interactionTeleportButton.Name = "InteractionTeleportButton"
-interactionTeleportButton.Text = "Teleport"
-interactionTeleportButton.Position = UDim2.fromOffset(200, 0)
-interactionTeleportButton.Size = UDim2.fromOffset(90, 36)
-interactionTeleportButton.BackgroundColor3 = COLORS.surface
-interactionTeleportButton.BackgroundTransparency = 0.5
-interactionTeleportButton.BorderSizePixel = 0
-interactionTeleportButton.AutoButtonColor = false
-interactionTeleportButton.Font = Enum.Font.GothamBold
-interactionTeleportButton.TextSize = 14
-interactionTeleportButton.TextColor3 = COLORS.muted
-interactionTeleportButton.Parent = interactionsPage
-
-local interactionTeleportCorner = Instance.new("UICorner")
-interactionTeleportCorner.CornerRadius = UDim.new(0, 9)
-interactionTeleportCorner.Parent = interactionTeleportButton
-
-local interactionTeleportStroke = Instance.new("UIStroke")
-interactionTeleportStroke.Color = COLORS.accent
-interactionTeleportStroke.Thickness = 1
-interactionTeleportStroke.Transparency = 0.8
-interactionTeleportStroke.Parent = interactionTeleportButton
-
--- Interactions page: status + list
-local interactionsStatus = Instance.new("TextLabel")
-interactionsStatus.Text = "Press Rescan to find prompts and click detectors."
-interactionsStatus.Position = UDim2.fromOffset(0, 44)
-interactionsStatus.Size = UDim2.new(1, 0, 0, 16)
-interactionsStatus.BackgroundTransparency = 1
-interactionsStatus.Font = Enum.Font.Gotham
-interactionsStatus.TextSize = 13
-interactionsStatus.TextXAlignment = Enum.TextXAlignment.Left
-interactionsStatus.TextTruncate = Enum.TextTruncate.AtEnd
-interactionsStatus.TextColor3 = COLORS.muted
-interactionsStatus.Parent = interactionsPage
-
-local interactionsPanel = createPanel(interactionsPage)
-
--- Hover highlight
+-- Hover highlight (only for junkyard cars)
 local hoverHighlight = Instance.new("Highlight")
-hoverHighlight.Name = "PickerHighlight"
+hoverHighlight.Name = "JunkyardHighlight"
 hoverHighlight.FillColor = COLORS.accent
-hoverHighlight.FillTransparency = 0.65
+hoverHighlight.FillTransparency = 0.75
 hoverHighlight.OutlineColor = COLORS.accent
-hoverHighlight.OutlineTransparency = 0
+hoverHighlight.OutlineTransparency = 0.2
 hoverHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 hoverHighlight.Enabled = false
 hoverHighlight.Parent = workspace
 
 -- State
-local picking = false
+local carModels = {}
+local rowsByName = {}
+local currentHoverName = nil
+local lastHoverName = nil
+local carsFolder = nil
+local minimized = false
 local mouseOverWindow = false
-local lastHoverText = nil
-
-local picked = {}
-local pickedSet = {}
-local pickedRows = {}
-local selectedIndex = nil
-
-local interactions = {}
-local interactionRows = {}
-local selectedInteractionIndex = nil
-local interactionsScanned = false
-local activeTab = "picked"
 
 -- Functions
-local function setPickedStatus(text, color)
-	pickedStatus.Text = text
-	pickedStatus.TextColor3 = color or COLORS.muted
+local function updateCounts()
+	local n = #carModels
+	local suffix = (n == 1) and " car" or " cars"
+	countLabel.Text = n .. suffix .. " found"
+	pillCount.Text = n .. suffix
 end
 
-local function setInteractionsStatus(text, color)
-	interactionsStatus.Text = text
-	interactionsStatus.TextColor3 = color or COLORS.muted
-end
+local function applyRowHover(name)
+	if currentHoverName and rowsByName[currentHoverName] then
+		local oldRow = rowsByName[currentHoverName]
+		oldRow.BackgroundColor3 = COLORS.surface
+		oldRow.BackgroundTransparency = 0.15
+	end
 
-local function updatePickButton()
-	if picking then
-		pickButton.Text = "Pick: ON"
-		pickButton.BackgroundColor3 = COLORS.accent
-		pickButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-		pickStroke.Color = COLORS.accent
-		pickStroke.Transparency = 0.1
-	else
-		pickButton.Text = "Pick: OFF"
-		pickButton.BackgroundColor3 = COLORS.surface
-		pickButton.TextColor3 = COLORS.text
-		pickStroke.Color = Color3.fromRGB(80, 80, 94)
-		pickStroke.Transparency = 0.5
+	currentHoverName = name
+
+	if name and rowsByName[name] then
+		local row = rowsByName[name]
+		row.BackgroundColor3 = COLORS.accent
+		row.BackgroundTransparency = 0.55
 	end
 end
 
-local function stopPicking()
-	picking = false
-	lastHoverText = nil
-	hoverHighlight.Enabled = false
-	hoverHighlight.Adornee = nil
-	updatePickButton()
-end
-
-local function minimizeWindow()
-	window.Visible = false
-	restoreButton.Visible = true
-	mouseOverWindow = false
-end
-
-local function restoreWindow()
-	window.Visible = true
-	restoreButton.Visible = false
-end
-
-local function updateTeleportState()
-	local enabled = selectedIndex ~= nil
-	teleportButton.BackgroundTransparency = enabled and 0 or 0.5
-	teleportButton.TextColor3 = enabled and COLORS.text or COLORS.muted
-	teleportStroke.Transparency = enabled and 0.2 or 0.8
-end
-
-local function updateInteractionTeleportState()
-	local enabled = selectedInteractionIndex ~= nil
-		and interactions[selectedInteractionIndex] ~= nil
-	interactionTeleportButton.BackgroundTransparency = enabled and 0 or 0.5
-	interactionTeleportButton.TextColor3 = enabled and COLORS.text or COLORS.muted
-	interactionTeleportStroke.Transparency = enabled and 0.2 or 0.8
-end
-
-local function getModelFromPart(part)
-	if not part or part:IsA("Terrain") then
-		return nil
-	end
-	local model = part:FindFirstAncestorOfClass("Model")
-	if model then
-		return model
-	end
-	return part
-end
-
-local function isLocalCharacter(instance)
-	local character = player.Character
-	if not character then
-		return false
-	end
-	return instance == character or instance:IsDescendantOf(character)
-end
-
-local function getTeleportCFrame(instance)
-	if not (instance:IsA("Model") or instance:IsA("BasePart")) then
-		return nil
-	end
-
-	local ok, cf, size = pcall(function()
-		return instance:GetBoundingBox()
-	end)
-
-	if not ok or not cf then
-		return nil
-	end
-
-	return cf + Vector3.new(0, size.Y * 0.5 + 6, 0)
-end
-
--- Places you near the target, on the side you are currently on, looking at it.
-local function getNearCFrame(instance)
-	local ok, cf, size = pcall(function()
-		return instance:GetBoundingBox()
-	end)
-
-	if not ok or not cf then
-		return nil
-	end
-
-	local basePos = cf.Position
-	local character = player.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-
-	local dir = Vector3.new(0, 0, 1)
-	if root then
-		local diff = root.Position - basePos
-		local flat = Vector3.new(diff.X, 0, diff.Z)
-		if flat.Magnitude > 0.1 then
-			dir = flat.Unit
+local function rebuildRows()
+	for _, child in ipairs(list:GetChildren()) do
+		if child:IsA("Frame") or child:IsA("TextLabel") then
+			child:Destroy()
 		end
 	end
 
-	local distance = math.clamp(math.max(size.X, size.Z) * 0.5 + 8, 10, 24)
-	local pos = basePos + dir * distance + Vector3.new(0, 3, 0)
+	rowsByName = {}
 
-	return CFrame.new(pos, Vector3.new(basePos.X, pos.Y, basePos.Z))
-end
-
-local function moveCharacter(cf)
-	local character = player.Character
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-
-	if not (humanoid and root and humanoid.Health > 0) then
-		return false
+	if #carModels == 0 then
+		currentHoverName = nil
+		local empty = Instance.new("TextLabel")
+		empty.Size = UDim2.new(1, 0, 0, 80)
+		empty.BackgroundTransparency = 1
+		empty.Font = Enum.Font.Gotham
+		empty.TextSize = 13
+		empty.TextColor3 = COLORS.muted
+		empty.TextWrapped = true
+		empty.TextYAlignment = Enum.TextYAlignment.Center
+		empty.Text = "No junkyard cars loaded.\nWalk near the junkyard."
+		empty.Parent = list
+		return
 	end
 
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-	character:PivotTo(cf)
+	for index, model in ipairs(carModels) do
+		local row = Instance.new("Frame")
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, 0, 0, 28)
+		row.BackgroundColor3 = COLORS.surface
+		row.BackgroundTransparency = 0.15
+		row.BorderSizePixel = 0
+		row.Parent = list
+
+		local rowCorner = Instance.new("UICorner")
+		rowCorner.CornerRadius = UDim.new(0, 7)
+		rowCorner.Parent = row
+
+		local rowDot = Instance.new("Frame")
+		rowDot.Position = UDim2.fromOffset(10, 11)
+		rowDot.Size = UDim2.fromOffset(6, 6)
+		rowDot.BackgroundColor3 = COLORS.accent
+		rowDot.BorderSizePixel = 0
+		rowDot.Parent = row
+
+		local rowDotCorner = Instance.new("UICorner")
+		rowDotCorner.CornerRadius = UDim.new(1, 0)
+		rowDotCorner.Parent = rowDot
+
+		local nameLabel = Instance.new("TextLabel")
+		nameLabel.Position = UDim2.fromOffset(24, 0)
+		nameLabel.Size = UDim2.new(1, -34, 1, 0)
+		nameLabel.BackgroundTransparency = 1
+		nameLabel.Font = Enum.Font.Gotham
+		nameLabel.TextSize = 13
+		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLabel.TextColor3 = COLORS.text
+		nameLabel.Text = model.Name
+		nameLabel.Parent = row
+
+		rowsByName[model.Name] = row
+	end
+
+	applyRowHover(currentHoverName)
+end
+
+local function sameModels(a, b)
+	if #a ~= #b then
+		return false
+	end
+	for i = 1, #a do
+		if a[i] ~= b[i] then
+			return false
+		end
+	end
 	return true
 end
 
-local function updatePickedTabLabel()
-	pickedTab.Text = "Picked (" .. #picked .. ")"
-end
-
-local function refreshPicked()
-	for _, child in ipairs(pickedPanel:GetChildren()) do
-		if child:IsA("TextButton") or child:IsA("TextLabel") then
-			child:Destroy()
+local function findCarsFolder()
+	for _, instance in ipairs(workspace:GetDescendants()) do
+		if instance.Name:lower() == "cars" and instance.Parent then
+			local parentName = instance.Parent.Name:lower()
+			if parentName:find("_junkyard", 1, true) then
+				return instance
+			end
 		end
 	end
-
-	pickedRows = {}
-	updatePickedTabLabel()
-
-	if #picked == 0 then
-		selectedIndex = nil
-		updateTeleportState()
-		local label = Instance.new("TextLabel")
-		label.Size = UDim2.new(1, 0, 0, 90)
-		label.BackgroundTransparency = 1
-		label.Font = Enum.Font.Gotham
-		label.TextSize = 14
-		label.TextColor3 = COLORS.muted
-		label.TextWrapped = true
-		label.TextYAlignment = Enum.TextYAlignment.Center
-		label.Text = "Nothing picked yet.\nPress Pick, then click a model."
-		label.Parent = pickedPanel
-		return
-	end
-
-	for index, instance in ipairs(picked) do
-		local row = Instance.new("TextButton")
-		row.LayoutOrder = index
-		row.Size = UDim2.new(1, 0, 0, 34)
-		row.BackgroundColor3 = (index == selectedIndex) and COLORS.accent or COLORS.surface
-		row.BackgroundTransparency = (index == selectedIndex) and 0 or 0.15
-		row.BorderSizePixel = 0
-		row.AutoButtonColor = false
-		row.Font = Enum.Font.Gotham
-		row.TextSize = 14
-		row.TextColor3 = COLORS.text
-		row.TextXAlignment = Enum.TextXAlignment.Left
-		row.TextTruncate = Enum.TextTruncate.AtEnd
-		row.Text = displayName(instance)
-		row.Parent = pickedPanel
-
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 8)
-		corner.Parent = row
-
-		local padding = Instance.new("UIPadding")
-		padding.PaddingLeft = UDim.new(0, 12)
-		padding.PaddingRight = UDim.new(0, 12)
-		padding.Parent = row
-
-		pickedRows[index] = row
-
-		row.MouseEnter:Connect(function()
-			if selectedIndex ~= index then
-				row.BackgroundColor3 = COLORS.surfaceHover
-				row.BackgroundTransparency = 0
-			end
-		end)
-
-		row.MouseLeave:Connect(function()
-			if selectedIndex ~= index then
-				row.BackgroundColor3 = COLORS.surface
-				row.BackgroundTransparency = 0.15
-			end
-		end)
-
-		row.MouseButton1Click:Connect(function()
-			selectedIndex = index
-			for i, r in pairs(pickedRows) do
-				if i == index then
-					r.BackgroundColor3 = COLORS.accent
-					r.BackgroundTransparency = 0
-				else
-					r.BackgroundColor3 = COLORS.surface
-					r.BackgroundTransparency = 0.15
-				end
-			end
-			updateTeleportState()
-			setPickedStatus("Selected: " .. displayName(instance) .. " — press Teleport.")
-		end)
-	end
-
-	updateTeleportState()
-end
-
-local function addPicked(model)
-	if pickedSet[model] then
-		setPickedStatus("Already in the list: " .. displayName(model))
-		return
-	end
-
-	pickedSet[model] = true
-	table.insert(picked, model)
-	selectedIndex = #picked
-	refreshPicked()
-
-	-- One-shot: turn picking off after a successful add.
-	stopPicking()
-	setPickedStatus("Added: " .. displayName(model) .. " — press Pick to add another.", COLORS.text)
-end
-
-local function teleportTo(instance)
-	if not instance or not instance.Parent or not instance:IsDescendantOf(workspace) then
-		setPickedStatus("That model isn't loaded anymore — pick it again.")
-		return
-	end
-
-	local cf = getTeleportCFrame(instance)
-	if not cf then
-		setPickedStatus("Can't find a position for that model.")
-		return
-	end
-
-	if not moveCharacter(cf) then
-		setPickedStatus("Your character isn't ready yet — try again.")
-		return
-	end
-
-	setPickedStatus("Teleported to " .. displayName(instance) .. ".", COLORS.text)
-	minimizeWindow()
-end
-
--- Finds the Model/BasePart an interaction belongs to.
-local function interactionTarget(entry)
-	local instance = entry and entry.instance
-	if not instance or not instance.Parent then
-		return nil
-	end
-
-	local parent = instance.Parent
-	if parent:IsA("Model") or parent:IsA("BasePart") then
-		return parent
-	end
-
-	local ancestor = parent
-	while ancestor and ancestor ~= workspace do
-		if ancestor:IsA("Model") or ancestor:IsA("BasePart") then
-			return ancestor
-		end
-		ancestor = ancestor.Parent
-	end
-
 	return nil
 end
 
-local function teleportToInteraction()
-	local entry = selectedInteractionIndex and interactions[selectedInteractionIndex]
-	if not entry then
-		setInteractionsStatus("Select an interaction first.")
+local function refreshCarsFolder()
+	if carsFolder and carsFolder.Parent and carsFolder:IsDescendantOf(workspace) then
 		return
 	end
-
-	local target = interactionTarget(entry)
-	if not target then
-		setInteractionsStatus("That interaction isn't loaded anymore — press Rescan.")
-		return
-	end
-
-	local cf = getNearCFrame(target)
-	if not cf then
-		setInteractionsStatus("Can't find a position near " .. entry.path .. ".")
-		return
-	end
-
-	if not moveCharacter(cf) then
-		setInteractionsStatus("Your character isn't ready yet — try again.")
-		return
-	end
-
-	setInteractionsStatus("Teleported near " .. entry.path .. ".", COLORS.text)
-	minimizeWindow()
+	carsFolder = findCarsFolder()
 end
 
-local function refreshInteractions()
-	for _, child in ipairs(interactionsPanel:GetChildren()) do
-		if child:IsA("TextButton") or child:IsA("TextLabel") or child:IsA("Frame") then
-			child:Destroy()
+local function scanCars()
+	refreshCarsFolder()
+
+	local found = {}
+	local seen = {}
+
+	if carsFolder then
+		for _, child in ipairs(carsFolder:GetChildren()) do
+			if child:IsA("Model")
+				and child.Name:lower():find("^junkyard_")
+				and not seen[child.Name] then
+				seen[child.Name] = true
+				table.insert(found, child)
+			end
 		end
 	end
 
-	interactionRows = {}
-	interactionsTab.Text = "Interactions (" .. #interactions .. ")"
-
-	if selectedInteractionIndex and not interactions[selectedInteractionIndex] then
-		selectedInteractionIndex = nil
-	end
-
-	updateInteractionTeleportState()
-
-	if #interactions == 0 then
-		local label = Instance.new("TextLabel")
-		label.Size = UDim2.new(1, 0, 0, 90)
-		label.BackgroundTransparency = 1
-		label.Font = Enum.Font.Gotham
-		label.TextSize = 14
-		label.TextColor3 = COLORS.muted
-		label.TextWrapped = true
-		label.TextYAlignment = Enum.TextYAlignment.Center
-		label.Text = "No prompts or click detectors found.\nMove around, then press Rescan."
-		label.Parent = interactionsPanel
-		return
-	end
-
-	for index, entry in ipairs(interactions) do
-		local row = Instance.new("TextButton")
-		row.LayoutOrder = index
-		row.Size = UDim2.new(1, 0, 0, 34)
-		row.BackgroundColor3 = (index == selectedInteractionIndex) and COLORS.accent or COLORS.surface
-		row.BackgroundTransparency = (index == selectedInteractionIndex) and 0 or 0.15
-		row.BorderSizePixel = 0
-		row.AutoButtonColor = false
-		row.Text = ""
-		row.Parent = interactionsPanel
-
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 8)
-		corner.Parent = row
-
-		local kindLabel = Instance.new("TextLabel")
-		kindLabel.Position = UDim2.fromOffset(12, 0)
-		kindLabel.Size = UDim2.new(0, 108, 1, 0)
-		kindLabel.BackgroundTransparency = 1
-		kindLabel.Font = Enum.Font.GothamBold
-		kindLabel.TextSize = 12
-		kindLabel.TextXAlignment = Enum.TextXAlignment.Left
-		kindLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		kindLabel.TextColor3 = KIND_COLORS[entry.kind] or COLORS.text
-		kindLabel.Text = entry.kind
-		kindLabel.Parent = row
-
-		local pathLabel = Instance.new("TextLabel")
-		pathLabel.Position = UDim2.fromOffset(124, 0)
-		pathLabel.Size = UDim2.new(1, -136, 1, 0)
-		pathLabel.BackgroundTransparency = 1
-		pathLabel.Font = Enum.Font.Gotham
-		pathLabel.TextSize = 13
-		pathLabel.TextXAlignment = Enum.TextXAlignment.Left
-		pathLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		pathLabel.TextColor3 = COLORS.text
-		pathLabel.Text = entry.path .. (entry.detail ~= "" and ("  (" .. entry.detail .. ")") or "")
-		pathLabel.Parent = row
-
-		interactionRows[index] = row
-
-		row.MouseEnter:Connect(function()
-			if selectedInteractionIndex ~= index then
-				row.BackgroundColor3 = COLORS.surfaceHover
-				row.BackgroundTransparency = 0
-			end
-		end)
-
-		row.MouseLeave:Connect(function()
-			if selectedInteractionIndex ~= index then
-				row.BackgroundColor3 = COLORS.surface
-				row.BackgroundTransparency = 0.15
-			end
-		end)
-
-		row.MouseButton1Click:Connect(function()
-			selectedInteractionIndex = index
-
-			for i, r in pairs(interactionRows) do
-				if i == index then
-					r.BackgroundColor3 = COLORS.accent
-					r.BackgroundTransparency = 0
-				else
-					r.BackgroundColor3 = COLORS.surface
-					r.BackgroundTransparency = 0.15
-				end
-			end
-
-			updateInteractionTeleportState()
-			setInteractionsStatus(
-				"Selected: " .. entry.kind .. " at " .. entry.path .. " — press Teleport."
-			)
-		end)
-	end
-end
-
-local function scanInteractions()
-	local list = {}
-
-	for _, instance in ipairs(workspace:GetDescendants()) do
-		local kind = nil
-		if instance:IsA("ClickDetector") then
-			kind = "ClickDetector"
-		elseif instance:IsA("ProximityPrompt") then
-			kind = "ProximityPrompt"
-		end
-
-		if kind then
-			local parent = instance.Parent
-			local path = parent and displayName(parent) or "?"
-			local detail = ""
-
-			if kind == "ProximityPrompt" then
-				local action = instance.ActionText
-				local obj = instance.ObjectText
-				detail = (action ~= "" and action or "Interact") .. " / " .. (obj ~= "" and obj or "?")
-			end
-
-			table.insert(list, {
-				kind = kind,
-				path = path,
-				detail = detail,
-				instance = instance,
-			})
-		end
-	end
-
-	table.sort(list, function(a, b)
-		if a.path:lower() == b.path:lower() then
-			return a.kind < b.kind
-		end
-		return a.path:lower() < b.path:lower()
+	table.sort(found, function(a, b)
+		return a.Name:lower() < b.Name:lower()
 	end)
 
-	interactions = list
-	interactionsScanned = true
-	selectedInteractionIndex = nil
-	refreshInteractions()
-	setInteractionsStatus(#interactions .. " interaction objects found (client-visible).")
+	if sameModels(found, carModels) then
+		return
+	end
+
+	carModels = found
+	rebuildRows()
+	updateCounts()
 end
 
-local function showTextOverlay(text)
-	local overlay = Instance.new("Frame")
-	overlay.Name = "CopyOverlay"
-	overlay.Size = UDim2.fromScale(1, 1)
-	overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-	overlay.BackgroundTransparency = 0.2
-	overlay.BorderSizePixel = 0
-	overlay.ZIndex = 20
-	overlay.Parent = window
+local function setMinimized(value)
+	minimized = value
+	mouseOverWindow = false
 
-	local box = Instance.new("TextBox")
-	box.Position = UDim2.fromOffset(12, 12)
-	box.Size = UDim2.new(1, -24, 1, -86)
-	box.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
-	box.BorderSizePixel = 0
-	box.TextColor3 = COLORS.text
-	box.Font = Enum.Font.Code
-	box.TextSize = 13
-	box.TextWrapped = true
-	box.MultiLine = true
-	box.ClearTextOnFocus = false
-	box.TextXAlignment = Enum.TextXAlignment.Left
-	box.TextYAlignment = Enum.TextYAlignment.Top
-	box.Text = text
-	box.ZIndex = 21
-	box.Parent = overlay
-
-	local boxCorner = Instance.new("UICorner")
-	boxCorner.CornerRadius = UDim.new(0, 8)
-	boxCorner.Parent = box
-
-	local hint = Instance.new("TextLabel")
-	hint.AnchorPoint = Vector2.new(0.5, 0.5)
-	hint.Position = UDim2.new(0.5, 0, 1, -62)
-	hint.Size = UDim2.new(1, -24, 0, 16)
-	hint.BackgroundTransparency = 1
-	hint.Font = Enum.Font.Gotham
-	hint.TextSize = 12
-	hint.TextColor3 = COLORS.muted
-	hint.Text = "Click the text, press Ctrl+A, then Ctrl+C"
-	hint.ZIndex = 21
-	hint.Parent = overlay
-
-	local close = Instance.new("TextButton")
-	close.AnchorPoint = Vector2.new(0.5, 0.5)
-	close.Position = UDim2.new(0.5, 0, 1, -30)
-	close.Size = UDim2.new(0.4, 0, 0, 30)
-	close.BackgroundColor3 = COLORS.surface
-	close.BorderSizePixel = 0
-	close.AutoButtonColor = false
-	close.Font = Enum.Font.GothamBold
-	close.TextSize = 14
-	close.TextColor3 = COLORS.text
-	close.Text = "Close"
-	close.ZIndex = 21
-	close.Parent = overlay
-
-	local closeCorner = Instance.new("UICorner")
-	closeCorner.CornerRadius = UDim.new(0, 8)
-	closeCorner.Parent = close
-
-	close.MouseButton1Click:Connect(function()
-		overlay:Destroy()
-	end)
-end
-
-local function copyText(text, button, defaultLabel)
-	local ok = pcall(function()
-		setclipboard(text)
-	end)
-
-	if ok then
-		button.Text = "Copied"
-		task.delay(1.2, function()
-			button.Text = defaultLabel
-		end)
+	if value then
+		pill.Position = window.Position
+		pill.Visible = true
+		window.Visible = false
 	else
-		showTextOverlay(text)
+		window.Position = pill.Position
+		window.Visible = true
+		pill.Visible = false
 	end
 end
 
-local function setTab(tab)
-	activeTab = tab
-	local pickedActive = tab == "picked"
+-- Dragging
+local dragTarget = nil
+local dragStartPos = nil
+local dragStartInputPos = nil
 
-	pickedPage.Visible = pickedActive
-	interactionsPage.Visible = not pickedActive
+local function beginDrag(input, target)
+	dragTarget = target
+	dragStartPos = target.Position
+	dragStartInputPos = input.Position
 
-	if pickedActive then
-		pickedTab.BackgroundColor3 = COLORS.accent
-		pickedTab.TextColor3 = Color3.fromRGB(255, 255, 255)
-		interactionsTab.BackgroundColor3 = COLORS.surface
-		interactionsTab.TextColor3 = COLORS.muted
-	else
-		pickedTab.BackgroundColor3 = COLORS.surface
-		pickedTab.TextColor3 = COLORS.muted
-		interactionsTab.BackgroundColor3 = COLORS.accent
-		interactionsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-		if not interactionsScanned then
-			scanInteractions()
+	input.Changed:Connect(function()
+		if input.UserInputState == Enum.UserInputState.End and dragTarget == target then
+			dragTarget = nil
 		end
-	end
+	end)
 end
 
--- Window hover tracking (backup to window.Active)
+header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		beginDrag(input, window)
+	end
+end)
+
+pill.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		beginDrag(input, pill)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if not dragTarget then
+		return
+	end
+	if input.UserInputType ~= Enum.UserInputType.MouseMovement
+		and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+
+	local delta = input.Position - dragStartInputPos
+	dragTarget.Position = UDim2.new(
+		dragStartPos.X.Scale,
+		dragStartPos.X.Offset + delta.X,
+		dragStartPos.Y.Scale,
+		dragStartPos.Y.Offset + delta.Y
+	)
+end)
+
+-- Window hover tracking
 window.MouseEnter:Connect(function()
 	mouseOverWindow = true
 end)
@@ -991,232 +506,99 @@ window.MouseLeave:Connect(function()
 	mouseOverWindow = false
 end)
 
--- Hover readout + highlight
+pill.MouseEnter:Connect(function()
+	mouseOverWindow = true
+end)
+
+pill.MouseLeave:Connect(function()
+	mouseOverWindow = false
+end)
+
+-- Live hover readout
 RunService.RenderStepped:Connect(function()
-	if not picking then
-		if hoverHighlight.Enabled then
+	if mouseOverWindow then
+		return
+	end
+
+	local part = mouse.Target
+	if not part or part:IsA("Terrain") then
+		if lastHoverName ~= nil then
+			lastHoverName = nil
+			hoverLabel.Text = "Hovering: —"
+			hoverLabel.TextColor3 = COLORS.muted
+			applyRowHover(nil)
 			hoverHighlight.Enabled = false
 			hoverHighlight.Adornee = nil
 		end
 		return
 	end
 
-	local model = getModelFromPart(mouse.Target)
+	local model = part:FindFirstAncestorOfClass("Model") or part
 
-	if model and isLocalCharacter(model) then
-		model = nil
+	local character = player.Character
+	if character and (model == character or model:IsDescendantOf(character)) then
+		return
 	end
 
-	if model then
-		if hoverHighlight.Adornee ~= model then
-			hoverHighlight.Adornee = model
-		end
-		hoverHighlight.Enabled = true
+	local name = model.Name
+	if name == lastHoverName then
+		return
+	end
+	lastHoverName = name
 
-		local text = "Aim: " .. displayName(model)
-		if text ~= lastHoverText then
-			lastHoverText = text
-			setPickedStatus(text, COLORS.text)
-		end
+	local isCar = rowsByName[name] ~= nil
+
+	hoverLabel.Text = "Hovering: " .. name
+	hoverLabel.TextColor3 = isCar and COLORS.accent or COLORS.text
+
+	applyRowHover(isCar and name or nil)
+
+	if isCar then
+		hoverHighlight.Adornee = model
+		hoverHighlight.Enabled = true
 	else
 		hoverHighlight.Enabled = false
 		hoverHighlight.Adornee = nil
-
-		if lastHoverText ~= "Aim at a model and click." then
-			lastHoverText = "Aim at a model and click."
-			setPickedStatus("Aim at a model and click.")
-		end
 	end
-end)
-
--- Click to add
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if not picking then
-		return
-	end
-	if gameProcessed or mouseOverWindow then
-		return
-	end
-	if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
-		return
-	end
-
-	local model = getModelFromPart(mouse.Target)
-	if not model or isLocalCharacter(model) then
-		setPickedStatus("Nothing to add there.")
-		return
-	end
-
-	addPicked(model)
 end)
 
 -- Hover styles
-pickButton.MouseEnter:Connect(function()
-	if not picking then
-		pickButton.BackgroundColor3 = COLORS.surfaceHover
-	end
+minimizeButton.MouseEnter:Connect(function()
+	minimizeButton.BackgroundColor3 = COLORS.surfaceHover
+	minimizeButton.TextColor3 = COLORS.text
 end)
 
-pickButton.MouseLeave:Connect(function()
-	if not picking then
-		pickButton.BackgroundColor3 = COLORS.surface
-	end
-end)
-
-teleportButton.MouseEnter:Connect(function()
-	if selectedIndex then
-		teleportButton.BackgroundColor3 = COLORS.surfaceHover
-	end
-end)
-
-teleportButton.MouseLeave:Connect(function()
-	teleportButton.BackgroundColor3 = COLORS.surface
-end)
-
-clearButton.MouseEnter:Connect(function()
-	clearButton.BackgroundColor3 = COLORS.surfaceHover
-	clearButton.TextColor3 = COLORS.text
-end)
-
-clearButton.MouseLeave:Connect(function()
-	clearButton.BackgroundColor3 = COLORS.surface
-	clearButton.TextColor3 = COLORS.muted
-end)
-
-rescanButton.MouseEnter:Connect(function()
-	rescanButton.BackgroundColor3 = COLORS.accentHover
-end)
-
-rescanButton.MouseLeave:Connect(function()
-	rescanButton.BackgroundColor3 = COLORS.accent
-end)
-
-intCopyButton.MouseEnter:Connect(function()
-	intCopyButton.BackgroundColor3 = COLORS.surfaceHover
-end)
-
-intCopyButton.MouseLeave:Connect(function()
-	intCopyButton.BackgroundColor3 = COLORS.surface
-end)
-
-interactionTeleportButton.MouseEnter:Connect(function()
-	if selectedInteractionIndex then
-		interactionTeleportButton.BackgroundColor3 = COLORS.surfaceHover
-	end
-end)
-
-interactionTeleportButton.MouseLeave:Connect(function()
-	interactionTeleportButton.BackgroundColor3 = COLORS.surface
-end)
-
-pickedTab.MouseEnter:Connect(function()
-	if activeTab ~= "picked" then
-		pickedTab.BackgroundColor3 = COLORS.surfaceHover
-	end
-end)
-
-pickedTab.MouseLeave:Connect(function()
-	if activeTab ~= "picked" then
-		pickedTab.BackgroundColor3 = COLORS.surface
-	end
-end)
-
-interactionsTab.MouseEnter:Connect(function()
-	if activeTab ~= "interactions" then
-		interactionsTab.BackgroundColor3 = COLORS.surfaceHover
-	end
-end)
-
-interactionsTab.MouseLeave:Connect(function()
-	if activeTab ~= "interactions" then
-		interactionsTab.BackgroundColor3 = COLORS.surface
-	end
-end)
-
-restoreButton.MouseEnter:Connect(function()
-	restoreButton.BackgroundColor3 = COLORS.accentHover
-end)
-
-restoreButton.MouseLeave:Connect(function()
-	restoreButton.BackgroundColor3 = COLORS.accent
+minimizeButton.MouseLeave:Connect(function()
+	minimizeButton.BackgroundColor3 = COLORS.surface
+	minimizeButton.TextColor3 = COLORS.muted
 end)
 
 closeButton.MouseEnter:Connect(function()
 	closeButton.BackgroundColor3 = COLORS.danger
-	closeButton.BackgroundTransparency = 0
 	closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 end)
 
 closeButton.MouseLeave:Connect(function()
-	closeButton.BackgroundColor3 = Color3.fromRGB(45, 45, 54)
-	closeButton.BackgroundTransparency = 0.35
-	closeButton.TextColor3 = Color3.fromRGB(200, 200, 210)
+	closeButton.BackgroundColor3 = COLORS.surface
+	closeButton.TextColor3 = COLORS.muted
+end)
+
+openButton.MouseEnter:Connect(function()
+	openButton.BackgroundColor3 = COLORS.accentHover
+end)
+
+openButton.MouseLeave:Connect(function()
+	openButton.BackgroundColor3 = COLORS.accent
 end)
 
 -- Events
-pickButton.MouseButton1Click:Connect(function()
-	if picking then
-		stopPicking()
-		setPickedStatus("Pick is off.")
-	else
-		picking = true
-		updatePickButton()
-		lastHoverText = nil
-		setPickedStatus("Aim at a model and click to add it.")
-	end
+minimizeButton.MouseButton1Click:Connect(function()
+	setMinimized(true)
 end)
 
-teleportButton.MouseButton1Click:Connect(function()
-	local instance = selectedIndex and picked[selectedIndex]
-	if not instance then
-		setPickedStatus("Select a row first.")
-		return
-	end
-	teleportTo(instance)
+openButton.MouseButton1Click:Connect(function()
+	setMinimized(false)
 end)
-
-interactionTeleportButton.MouseButton1Click:Connect(function()
-	teleportToInteraction()
-end)
-
-clearButton.MouseButton1Click:Connect(function()
-	picked = {}
-	pickedSet = {}
-	selectedIndex = nil
-	refreshPicked()
-	setPickedStatus("List cleared.")
-end)
-
-rescanButton.MouseButton1Click:Connect(function()
-	scanInteractions()
-end)
-
-intCopyButton.MouseButton1Click:Connect(function()
-	if #interactions == 0 then
-		return
-	end
-
-	local lines = {}
-	for _, entry in ipairs(interactions) do
-		local line = entry.kind .. " | " .. entry.path
-		if entry.detail ~= "" then
-			line = line .. " | " .. entry.detail
-		end
-		table.insert(lines, line)
-	end
-
-	copyText(table.concat(lines, "\n"), intCopyButton, "Copy all")
-end)
-
-pickedTab.MouseButton1Click:Connect(function()
-	setTab("picked")
-end)
-
-interactionsTab.MouseButton1Click:Connect(function()
-	setTab("interactions")
-end)
-
-restoreButton.MouseButton1Click:Connect(restoreWindow)
 
 closeButton.MouseButton1Click:Connect(function()
 	gui:Destroy()
@@ -1225,13 +607,16 @@ closeButton.MouseButton1Click:Connect(function()
 	end)
 end)
 
--- Initial state
-updatePickButton()
-updateTeleportState()
-updateInteractionTeleportState()
-refreshPicked()
-refreshInteractions()
-setTab("picked")
+-- Initial scan, then keep it fresh as cars stream in/out
+scanCars()
+updateCounts()
 
 gui.Parent = playerGui
-print("[Picker] ready")
+print("[Junkyard] ready")
+
+task.spawn(function()
+	while gui.Parent do
+		scanCars()
+		task.wait(2)
+	end
+end)
