@@ -1,5 +1,5 @@
--- Job Loop v11 · instant passes, no timed delays, inventory recovery
-print("[JobLoop] loading v11")
+-- Job Loop v12 · fixed lane workers, part IDs, loose → inventory
+print("[JobLoop] loading v12")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -243,6 +243,14 @@ local function itemUUID(item)
 	for _, k in ipairs({ "UUID", "Uuid", "uuid", "Guid", "GUID", "Id" }) do
 		local v = safeGet(item, k) or safeGet(md, k)
 		if typeof(v) == "string" and v ~= "" then return v end
+	end
+	return nil
+end
+
+local function partId(inst)
+	for _, k in ipairs({ "UUID", "Uuid", "Guid", "GUID", "Id", "PartId", "ItemId", "SKU", "Sku" }) do
+		local v = inst:GetAttribute(k)
+		if typeof(v) == "string" and v ~= "" then return k .. "=" .. v end
 	end
 	return nil
 end
@@ -525,7 +533,7 @@ local function repairLanes(live)
 	local machines = machinesByFactor()
 	local q = { Rust = {}, Wear = {}, Charge = {} }
 	local inFlight = setmetatable({}, { __mode = "k" })
-	local inFlightCount, active, spawned, finished, stop = 0, 0, 0, 0, false
+	local inFlightCount, active, stop, processed = 0, 0, false, 0
 
 	local function needs(e, factor)
 		local inst = e.inst
@@ -539,7 +547,7 @@ local function repairLanes(live)
 	end
 
 	local function push(e, factor)
-		if not e or skipRepair[e.inst] or inFlight[e.inst] then return end
+		if not e or skipRepair[e.inst] or inFlight[e.inst] or not machines[factor] then return end
 		if not needs(e, factor) then return end
 		for _, x in ipairs(q[factor]) do if x.inst == e.inst then return end end
 		q[factor][#q[factor] + 1] = e
@@ -560,11 +568,13 @@ local function repairLanes(live)
 
 	for _, factor in ipairs({ "Rust", "Wear", "Charge" }) do
 		local machine = machines[factor]
-		if #q[factor] > 0 and not machine then log("no machine for " .. factor) end
+		if not machine and #q[factor] > 0 then
+			log("no machine for " .. factor .. " · dropped " .. #q[factor])
+			q[factor] = {}
+		end
 		if machine then
-			local lanes = math.min(LANES[factor] or 1, #q[factor])
-			for _ = 1, lanes do
-				active, spawned = active + 1, spawned + 1
+			for _ = 1, (LANES[factor] or 1) do
+				active = active + 1
 				task.spawn(function()
 					while gui.Parent and not stop do
 						local e = table.remove(q[factor], 1)
@@ -584,7 +594,7 @@ local function repairLanes(live)
 										log("repair stalled " .. e.cat .. "/" .. factor .. " → skip")
 									end
 								end
-								finished = finished + 1
+								processed = processed + 1
 								for _, f in ipairs(FACTOR_PRIORITY) do
 									if f ~= factor then push(e, f) end
 								end
@@ -598,7 +608,7 @@ local function repairLanes(live)
 					active = active - 1
 				end)
 			end
-			log(("lanes %d x %s on %s"):format(lanes, factor, machine.Name))
+			log(("lanes %d x %s on %s"):format(LANES[factor], factor, machine.Name))
 		end
 	end
 
@@ -609,13 +619,13 @@ local function repairLanes(live)
 		task.wait()
 	end
 
-	if spawned > 0 then
-		log(("repair round: %d started, %d finished"):format(spawned, finished))
+	if processed > 0 then
+		log(("repair round: %d part(s) processed"):format(processed))
 	end
-	return spawned
+	return processed
 end
 
--- ================= detach / install (instant, no waits) =================
+-- ================= detach / install (instant) =================
 local REMOVE_ORDER = {
 	"Wiring", "IntakeManifold", "ExhaustManifold", "ValveCover", "Block", "EngineBlock", "Radiator",
 }
@@ -685,7 +695,7 @@ local function install(car, part, cat)
 	return false
 end
 
--- ================= supply + inventory recovery =================
+-- ================= inventory in / out =================
 local function recoverPart(cat, job)
 	local eng = jobEngineId(job)
 	local best = nil
@@ -712,6 +722,35 @@ local function recoverPart(cat, job)
 		return true
 	end
 	log(("  recover failed (%s)"):format(tostring(res)))
+	return false
+end
+
+local function looseStillThere(inst)
+	for _, e in ipairs(collectLoose()) do if e.inst == inst then return true end end
+	return false
+end
+
+local function storePart(inst)
+	if not inst then return false end
+	log("store " .. tostring(inst:GetAttribute("EngineCategory")) .. " id=" .. tostring(partId(inst)))
+	fire("TouchLoosePart", inst)
+	local shapes = {
+		{ name = "PickupLoosePart(part)", fn = function() return call("PickupLoosePart", inst) end },
+		{ name = "PickupLoosePart(part,true)", fn = function() return call("PickupLoosePart", inst, true) end },
+		{ name = "StoreWrenchPart(part)", fn = function() return call("StoreWrenchPart", inst) end },
+		{ name = "StoreWrenchPart(part,nil)", fn = function() return call("StoreWrenchPart", inst, nil) end },
+	}
+	for _, s in ipairs(shapes) do
+		local ok, res = s.fn()
+		if not looseStillThere(inst) then
+			invalidateInventory()
+			invalidateLoose()
+			log("  stored via " .. s.name .. " → " .. tostring(res))
+			return true
+		end
+		log("  " .. s.name .. " → " .. tostring(ok) .. " " .. tostring(res))
+	end
+	log("  store failed")
 	return false
 end
 
@@ -1098,7 +1137,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB LOOP v11"
+title.Text = "JOB LOOP v12"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(110, 32)
 title.BackgroundTransparency = 1
@@ -1238,6 +1277,11 @@ end)
 button("Preview", bayTab, 170, 300, 90, 22, C.surface).MouseButton1Click:Connect(function()
 	local job = getActiveJob(getCJ() or {})
 	if job then previewNeed(job) else log("no active job") end
+end)
+
+button("Store", bayTab, 268, 300, 80, 22, Color3.fromRGB(90, 70, 110)).MouseButton1Click:Connect(function()
+	local first = collectLoose()[1]
+	if first then task.spawn(storePart, first.inst) else log("no loose part") end
 end)
 
 local function manualTeardown(job)
@@ -1526,6 +1570,17 @@ do
 		if job then previewNeed(job) end
 	else
 		log("CustomerJobs not reachable")
+	end
+	local inv = getInventory(false)
+	log("inventory item id: " .. tostring(inv[1] and itemUUID(inv[1])))
+	local first = collectLoose()[1]
+	if first then
+		local attrs = first.inst:GetAttributes()
+		local keys = {}
+		for k in pairs(attrs) do keys[#keys + 1] = tostring(k) end
+		table.sort(keys)
+		log("loose " .. first.cat .. " id=" .. tostring(partId(first.inst)))
+		log("loose attrs: " .. table.concat(keys, ","))
 	end
 	local machines = machinesByFactor()
 	log("lanes: rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
