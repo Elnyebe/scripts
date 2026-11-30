@@ -1,5 +1,5 @@
--- Remote Job Bot r1 · rebuilt from captured remote sequence
-print("[JobBot] r1 loading")
+-- Remote Job Bot r2 · safe boot + captured remote flow
+print("[JobBot] r2 loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -10,8 +10,36 @@ local UIS = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
+local gui = Instance.new("ScreenGui")
+gui.Name = "RemoteJobGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+
+local bootFrame = Instance.new("Frame")
+bootFrame.Position = UDim2.fromOffset(20, 20)
+bootFrame.Size = UDim2.fromOffset(460, 90)
+bootFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+bootFrame.BorderSizePixel = 0
+bootFrame.Parent = gui
+Instance.new("UICorner", bootFrame).CornerRadius = UDim.new(0, 8)
+
+local bootLabel = Instance.new("TextLabel")
+bootLabel.Position = UDim2.fromOffset(10, 8)
+bootLabel.Size = UDim2.new(1, -20, 1, -16)
+bootLabel.BackgroundTransparency = 1
+bootLabel.Font = Enum.Font.Code
+bootLabel.TextSize = 12
+bootLabel.TextWrapped = true
+bootLabel.TextXAlignment = Enum.TextXAlignment.Left
+bootLabel.TextYAlignment = Enum.TextYAlignment.Top
+bootLabel.TextColor3 = Color3.fromRGB(255, 130, 130)
+bootLabel.Text = "BOOT..."
+bootLabel.Parent = bootFrame
+
+local bootOk, bootErr = pcall(function()
+
 local old = playerGui:FindFirstChild("RemoteJobGui")
-if old then old:Destroy() end
+if old and old ~= gui then old:Destroy() end
 
 local function safeRequire(inst)
 	if not inst then return nil end
@@ -542,11 +570,6 @@ local C = {
 
 local W, H = 700, 520
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "RemoteJobGui"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-
 local win = Instance.new("Frame")
 win.Position = UDim2.new(0, 24, 0, 42)
 win.Size = UDim2.fromOffset(W, H)
@@ -574,7 +597,7 @@ head.Parent = win
 Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
 
 local title = Instance.new("TextLabel")
-title.Text = "REMOTE JOB BOT r1"
+title.Text = "REMOTE JOB BOT r2"
 title.Position = UDim2.fromOffset(12, 0)
 title.Size = UDim2.fromOffset(150, 32)
 title.BackgroundTransparency = 1
@@ -803,19 +826,16 @@ UIS.InputEnded:Connect(function(input)
 	end
 end)
 
-local dirty = true
 local function refreshLog()
-	if not dirty then return end
-	dirty = false
-	logBox.Text = #logs > 0 and table.concat(logs, "\n") or "(empty)"
+	local text = #logs > 0 and table.concat(logs, "\n") or "(empty)"
+	if logBox.Text ~= text then logBox.Text = text end
 end
 
-log("r1 ready · captured remote flow")
+log("r2 ready · captured remote flow")
 log("Wear -> wait 8s -> Rust -> Charge")
 
 task.spawn(function()
 	while gui.Parent and S.auto do
-		dirty = true
 		pcall(refreshLog)
 
 		local job = activeJob()
@@ -845,5 +865,15 @@ task.spawn(function()
 		task.wait(0.4)
 	end
 end)
+
+bootLabel.Text = "READY"
+bootFrame.Visible = false
+
+end)
+
+if not bootOk then
+	bootLabel.Text = "ERROR: " .. tostring(bootErr)
+	bootFrame.Visible = true
+end
 
 gui.Parent = playerGui
