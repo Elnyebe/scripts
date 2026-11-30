@@ -10,9 +10,9 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local mouse = player:GetMouse()
 
-local WINDOW_WIDTH = 280
-local WINDOW_HEIGHT = 340
-local PILL_WIDTH = 196
+local WINDOW_WIDTH = 300
+local WINDOW_HEIGHT = 392
+local PILL_WIDTH = 200
 local PILL_HEIGHT = 46
 
 local COLORS = {
@@ -29,6 +29,63 @@ local COLORS = {
 	live = Color3.fromRGB(90, 220, 130),
 }
 
+-- "Junkyard_Civic" -> "Civic"
+local function carName(raw)
+	if raw:sub(1, 9):lower() == "junkyard_" then
+		local rest = raw:sub(10)
+		if rest ~= "" then
+			return rest
+		end
+	end
+	return raw
+end
+
+local function cleanPath(path)
+	return (path:gsub("^Workspace%.", ""))
+end
+
+local function displayPath(instance)
+	local ok, full = pcall(function()
+		return instance:GetFullName()
+	end)
+	if ok and type(full) == "string" then
+		return cleanPath(full)
+	end
+	return instance.Name
+end
+
+local function makeScrollingFrame(parent)
+	local p = Instance.new("ScrollingFrame")
+	p.BackgroundColor3 = COLORS.list
+	p.BorderSizePixel = 0
+	p.ScrollBarThickness = 3
+	p.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
+	p.CanvasSize = UDim2.new()
+	p.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = p
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 5)
+	padding.PaddingBottom = UDim.new(0, 5)
+	padding.PaddingLeft = UDim.new(0, 5)
+	padding.PaddingRight = UDim.new(0, 5)
+	padding.Parent = p
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 3)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = p
+
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		p.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 10)
+	end)
+
+	return p
+end
+
 -- Replace any previous copy
 local existing = playerGui:FindFirstChild("JunkyardGui")
 if existing then
@@ -42,7 +99,6 @@ gui.ResetOnSpawn = false
 -- Window
 local window = Instance.new("Frame")
 window.Name = "Window"
-window.AnchorPoint = Vector2.new(0, 0)
 window.Position = UDim2.new(0.5, -WINDOW_WIDTH / 2, 0.5, -WINDOW_HEIGHT / 2)
 window.Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT)
 window.BackgroundColor3 = COLORS.windowBottom
@@ -97,7 +153,7 @@ countLabel.Parent = header
 local minimizeButton = Instance.new("TextButton")
 minimizeButton.Name = "MinimizeButton"
 minimizeButton.Text = "—"
-minimizeButton.Position = UDim2.fromOffset(WINDOW_WIDTH - 62, 13)
+minimizeButton.Position = UDim2.fromOffset(WINDOW_WIDTH - 60, 13)
 minimizeButton.Size = UDim2.fromOffset(24, 24)
 minimizeButton.BackgroundColor3 = COLORS.surface
 minimizeButton.BorderSizePixel = 0
@@ -114,7 +170,7 @@ minimizeCorner.Parent = minimizeButton
 local closeButton = Instance.new("TextButton")
 closeButton.Name = "CloseButton"
 closeButton.Text = "✕"
-closeButton.Position = UDim2.fromOffset(WINDOW_WIDTH - 34, 13)
+closeButton.Position = UDim2.fromOffset(WINDOW_WIDTH - 32, 13)
 closeButton.Size = UDim2.fromOffset(24, 24)
 closeButton.BackgroundColor3 = COLORS.surface
 closeButton.BorderSizePixel = 0
@@ -128,44 +184,104 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 7)
 closeCorner.Parent = closeButton
 
--- List
-local list = Instance.new("ScrollingFrame")
-list.Name = "List"
-list.Position = UDim2.fromOffset(10, 52)
-list.Size = UDim2.new(1, -20, 1, -94)
-list.BackgroundColor3 = COLORS.list
-list.BorderSizePixel = 0
-list.ScrollBarThickness = 3
-list.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
-list.CanvasSize = UDim2.new()
-list.Parent = window
+-- Tabs
+local carsTab = Instance.new("TextButton")
+carsTab.Name = "CarsTab"
+carsTab.Text = "Cars (0)"
+carsTab.Position = UDim2.fromOffset(10, 54)
+carsTab.Size = UDim2.fromOffset(137, 26)
+carsTab.BackgroundColor3 = COLORS.accent
+carsTab.BorderSizePixel = 0
+carsTab.AutoButtonColor = false
+carsTab.Font = Enum.Font.GothamBold
+carsTab.TextSize = 12
+carsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+carsTab.Parent = window
 
-local listCorner = Instance.new("UICorner")
-listCorner.CornerRadius = UDim.new(0, 10)
-listCorner.Parent = list
+local carsTabCorner = Instance.new("UICorner")
+carsTabCorner.CornerRadius = UDim.new(0, 8)
+carsTabCorner.Parent = carsTab
 
-local listPadding = Instance.new("UIPadding")
-listPadding.PaddingTop = UDim.new(0, 5)
-listPadding.PaddingBottom = UDim.new(0, 5)
-listPadding.PaddingLeft = UDim.new(0, 5)
-listPadding.PaddingRight = UDim.new(0, 5)
-listPadding.Parent = list
+local logTab = Instance.new("TextButton")
+logTab.Name = "LogTab"
+logTab.Text = "Log (0)"
+logTab.Position = UDim2.fromOffset(153, 54)
+logTab.Size = UDim2.fromOffset(137, 26)
+logTab.BackgroundColor3 = COLORS.surface
+logTab.BorderSizePixel = 0
+logTab.AutoButtonColor = false
+logTab.Font = Enum.Font.GothamBold
+logTab.TextSize = 12
+logTab.TextColor3 = COLORS.muted
+logTab.Parent = window
 
-local listLayout = Instance.new("UIListLayout")
-listLayout.Padding = UDim.new(0, 3)
-listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-listLayout.Parent = list
+local logTabCorner = Instance.new("UICorner")
+logTabCorner.CornerRadius = UDim.new(0, 8)
+logTabCorner.Parent = logTab
 
-listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	list.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 10)
-end)
+-- Pages
+local carsPage = Instance.new("Frame")
+carsPage.Position = UDim2.fromOffset(10, 86)
+carsPage.Size = UDim2.new(1, -20, 1, -122)
+carsPage.BackgroundTransparency = 1
+carsPage.Parent = window
+
+local logPage = Instance.new("Frame")
+logPage.Position = UDim2.fromOffset(10, 86)
+logPage.Size = UDim2.new(1, -20, 1, -122)
+logPage.BackgroundTransparency = 1
+logPage.Visible = false
+logPage.Parent = window
+
+-- Cars page
+local carsList = makeScrollingFrame(carsPage)
+carsList.Size = UDim2.new(1, 0, 1, 0)
+
+-- Log page
+local copyListButton = Instance.new("TextButton")
+copyListButton.Name = "CopyListButton"
+copyListButton.Text = "Copy list"
+copyListButton.Position = UDim2.fromOffset(0, 0)
+copyListButton.Size = UDim2.fromOffset(132, 26)
+copyListButton.BackgroundColor3 = COLORS.surface
+copyListButton.BorderSizePixel = 0
+copyListButton.AutoButtonColor = false
+copyListButton.Font = Enum.Font.GothamBold
+copyListButton.TextSize = 12
+copyListButton.TextColor3 = COLORS.text
+copyListButton.Parent = logPage
+
+local copyListCorner = Instance.new("UICorner")
+copyListCorner.CornerRadius = UDim.new(0, 8)
+copyListCorner.Parent = copyListButton
+
+local copyLuaButton = Instance.new("TextButton")
+copyLuaButton.Name = "CopyLuaButton"
+copyLuaButton.Text = "Copy Lua"
+copyLuaButton.Position = UDim2.fromOffset(138, 0)
+copyLuaButton.Size = UDim2.fromOffset(132, 26)
+copyLuaButton.BackgroundColor3 = COLORS.surface
+copyLuaButton.BorderSizePixel = 0
+copyLuaButton.AutoButtonColor = false
+copyLuaButton.Font = Enum.Font.GothamBold
+copyLuaButton.TextSize = 12
+copyLuaButton.TextColor3 = COLORS.text
+copyLuaButton.Parent = logPage
+
+local copyLuaCorner = Instance.new("UICorner")
+copyLuaCorner.CornerRadius = UDim.new(0, 8)
+copyLuaCorner.Parent = copyLuaButton
+
+local logList = makeScrollingFrame(logPage)
+logList.Position = UDim2.fromOffset(0, 32)
+logList.Size = UDim2.new(1, 0, 1, -32)
 
 -- Hover readout
 local hoverLabel = Instance.new("TextLabel")
 hoverLabel.Name = "HoverReadout"
 hoverLabel.Text = "Hovering: —"
-hoverLabel.Position = UDim2.new(0, 10, 1, -36)
-hoverLabel.Size = UDim2.new(1, -20, 0, 26)
+hoverLabel.Position = UDim2.new(0, 10, 1, -32)
+hoverLabel.Size = UDim2.new(1, -20, 0, 24)
 hoverLabel.BackgroundColor3 = COLORS.surface
 hoverLabel.BackgroundTransparency = 0.35
 hoverLabel.BorderSizePixel = 0
@@ -188,7 +304,6 @@ hoverPadding.Parent = hoverLabel
 -- Minimized pill
 local pill = Instance.new("Frame")
 pill.Name = "Minimized"
-pill.AnchorPoint = Vector2.new(0, 0)
 pill.Position = window.Position
 pill.Size = UDim2.fromOffset(PILL_WIDTH, PILL_HEIGHT)
 pill.BackgroundColor3 = COLORS.windowBottom
@@ -262,7 +377,7 @@ local openCorner = Instance.new("UICorner")
 openCorner.CornerRadius = UDim.new(0, 6)
 openCorner.Parent = openButton
 
--- Hover highlight (only for junkyard cars)
+-- Hover highlight (cars only)
 local hoverHighlight = Instance.new("Highlight")
 hoverHighlight.Name = "JunkyardHighlight"
 hoverHighlight.FillColor = COLORS.accent
@@ -274,48 +389,67 @@ hoverHighlight.Enabled = false
 hoverHighlight.Parent = workspace
 
 -- State
-local carModels = {}
-local rowsByName = {}
+local cars = {}            -- { { model, raw, name } }
+local allModels = {}       -- { { raw, name, path } }
+local carsByRaw = {}       -- raw name -> car row
+local logRowsByRaw = {}    -- raw name -> log row
 local currentHoverName = nil
 local lastHoverName = nil
 local carsFolder = nil
 local minimized = false
 local mouseOverWindow = false
+local activeTab = "cars"
 
 -- Functions
 local function updateCounts()
-	local n = #carModels
+	local n = #cars
 	local suffix = (n == 1) and " car" or " cars"
 	countLabel.Text = n .. suffix .. " found"
 	pillCount.Text = n .. suffix
+	carsTab.Text = "Cars (" .. n .. ")"
+	logTab.Text = "Log (" .. #allModels .. ")"
 end
 
-local function applyRowHover(name)
-	if currentHoverName and rowsByName[currentHoverName] then
-		local oldRow = rowsByName[currentHoverName]
-		oldRow.BackgroundColor3 = COLORS.surface
-		oldRow.BackgroundTransparency = 0.15
+local function applyRowHover(raw)
+	if currentHoverName then
+		local oldCar = carsByRaw[currentHoverName]
+		if oldCar then
+			oldCar.BackgroundColor3 = COLORS.surface
+			oldCar.BackgroundTransparency = 0.15
+		end
+		local oldLog = logRowsByRaw[currentHoverName]
+		if oldLog then
+			oldLog.BackgroundColor3 = COLORS.surface
+			oldLog.BackgroundTransparency = 0.15
+		end
 	end
 
-	currentHoverName = name
+	currentHoverName = raw
 
-	if name and rowsByName[name] then
-		local row = rowsByName[name]
-		row.BackgroundColor3 = COLORS.accent
-		row.BackgroundTransparency = 0.55
+	if raw then
+		local carRow = carsByRaw[raw]
+		if carRow then
+			carRow.BackgroundColor3 = COLORS.accent
+			carRow.BackgroundTransparency = 0.55
+		end
+		local logRow = logRowsByRaw[raw]
+		if logRow then
+			logRow.BackgroundColor3 = COLORS.accent
+			logRow.BackgroundTransparency = 0.55
+		end
 	end
 end
 
-local function rebuildRows()
-	for _, child in ipairs(list:GetChildren()) do
+local function rebuildCarsRows()
+	for _, child in ipairs(carsList:GetChildren()) do
 		if child:IsA("Frame") or child:IsA("TextLabel") then
 			child:Destroy()
 		end
 	end
 
-	rowsByName = {}
+	carsByRaw = {}
 
-	if #carModels == 0 then
+	if #cars == 0 then
 		currentHoverName = nil
 		local empty = Instance.new("TextLabel")
 		empty.Size = UDim2.new(1, 0, 0, 80)
@@ -326,25 +460,25 @@ local function rebuildRows()
 		empty.TextWrapped = true
 		empty.TextYAlignment = Enum.TextYAlignment.Center
 		empty.Text = "No junkyard cars loaded.\nWalk near the junkyard."
-		empty.Parent = list
+		empty.Parent = carsList
 		return
 	end
 
-	for index, model in ipairs(carModels) do
+	for index, entry in ipairs(cars) do
 		local row = Instance.new("Frame")
 		row.LayoutOrder = index
-		row.Size = UDim2.new(1, 0, 0, 28)
+		row.Size = UDim2.new(1, 0, 0, 26)
 		row.BackgroundColor3 = COLORS.surface
 		row.BackgroundTransparency = 0.15
 		row.BorderSizePixel = 0
-		row.Parent = list
+		row.Parent = carsList
 
 		local rowCorner = Instance.new("UICorner")
 		rowCorner.CornerRadius = UDim.new(0, 7)
 		rowCorner.Parent = row
 
 		local rowDot = Instance.new("Frame")
-		rowDot.Position = UDim2.fromOffset(10, 11)
+		rowDot.Position = UDim2.fromOffset(10, 10)
 		rowDot.Size = UDim2.fromOffset(6, 6)
 		rowDot.BackgroundColor3 = COLORS.accent
 		rowDot.BorderSizePixel = 0
@@ -363,10 +497,76 @@ local function rebuildRows()
 		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
 		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 		nameLabel.TextColor3 = COLORS.text
-		nameLabel.Text = model.Name
+		nameLabel.Text = entry.name
 		nameLabel.Parent = row
 
-		rowsByName[model.Name] = row
+		carsByRaw[entry.raw] = row
+	end
+
+	applyRowHover(currentHoverName)
+end
+
+local function rebuildLogRows()
+	for _, child in ipairs(logList:GetChildren()) do
+		if child:IsA("Frame") or child:IsA("TextLabel") then
+			child:Destroy()
+		end
+	end
+
+	logRowsByRaw = {}
+
+	if #allModels == 0 then
+		local empty = Instance.new("TextLabel")
+		empty.Size = UDim2.new(1, 0, 0, 80)
+		empty.BackgroundTransparency = 1
+		empty.Font = Enum.Font.Gotham
+		empty.TextSize = 13
+		empty.TextColor3 = COLORS.muted
+		empty.TextWrapped = true
+		empty.TextYAlignment = Enum.TextYAlignment.Center
+		empty.Text = "Nothing logged yet.\nWalk near the junkyard."
+		empty.Parent = logList
+		return
+	end
+
+	for index, entry in ipairs(allModels) do
+		local row = Instance.new("Frame")
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, 0, 0, 36)
+		row.BackgroundColor3 = COLORS.surface
+		row.BackgroundTransparency = 0.15
+		row.BorderSizePixel = 0
+		row.Parent = logList
+
+		local rowCorner = Instance.new("UICorner")
+		rowCorner.CornerRadius = UDim.new(0, 7)
+		rowCorner.Parent = row
+
+		local nameLabel = Instance.new("TextLabel")
+		nameLabel.Position = UDim2.fromOffset(10, 3)
+		nameLabel.Size = UDim2.new(1, -20, 0, 14)
+		nameLabel.BackgroundTransparency = 1
+		nameLabel.Font = Enum.Font.GothamBold
+		nameLabel.TextSize = 12
+		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLabel.TextColor3 = COLORS.text
+		nameLabel.Text = entry.name
+		nameLabel.Parent = row
+
+		local pathLabel = Instance.new("TextLabel")
+		pathLabel.Position = UDim2.fromOffset(10, 18)
+		pathLabel.Size = UDim2.new(1, -20, 0, 14)
+		pathLabel.BackgroundTransparency = 1
+		pathLabel.Font = Enum.Font.Code
+		pathLabel.TextSize = 10
+		pathLabel.TextXAlignment = Enum.TextXAlignment.Left
+		pathLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		pathLabel.TextColor3 = COLORS.muted
+		pathLabel.Text = entry.path
+		pathLabel.Parent = row
+
+		logRowsByRaw[entry.raw] = row
 	end
 
 	applyRowHover(currentHoverName)
@@ -387,8 +587,7 @@ end
 local function findCarsFolder()
 	for _, instance in ipairs(workspace:GetDescendants()) do
 		if instance.Name:lower() == "cars" and instance.Parent then
-			local parentName = instance.Parent.Name:lower()
-			if parentName:find("_junkyard", 1, true) then
+			if instance.Parent.Name:lower():find("_junkyard", 1, true) then
 				return instance
 			end
 		end
@@ -407,14 +606,10 @@ local function scanCars()
 	refreshCarsFolder()
 
 	local found = {}
-	local seen = {}
 
 	if carsFolder then
 		for _, child in ipairs(carsFolder:GetChildren()) do
-			if child:IsA("Model")
-				and child.Name:lower():find("^junkyard_")
-				and not seen[child.Name] then
-				seen[child.Name] = true
+			if child:IsA("Model") and child.Name:lower():find("^junkyard_") then
 				table.insert(found, child)
 			end
 		end
@@ -424,12 +619,62 @@ local function scanCars()
 		return a.Name:lower() < b.Name:lower()
 	end)
 
-	if sameModels(found, carModels) then
-		return
+	local rawNames = {}
+	for _, model in ipairs(found) do
+		table.insert(rawNames, model.Name)
 	end
 
-	carModels = found
-	rebuildRows()
+	local currentRaw = {}
+	for _, entry in ipairs(cars) do
+		table.insert(currentRaw, entry.raw)
+	end
+
+	-- Build the unique car-name list
+	local seen = {}
+	local newCars = {}
+	for _, model in ipairs(found) do
+		local display = carName(model.Name)
+		local key = display:lower()
+		if not seen[key] then
+			seen[key] = true
+			table.insert(newCars, { model = model, raw = model.Name, name = display })
+		end
+	end
+
+	table.sort(newCars, function(a, b)
+		return a.name:lower() < b.name:lower()
+	end)
+
+	local newCarsRaw = {}
+	for _, entry in ipairs(newCars) do
+		table.insert(newCarsRaw, entry.raw)
+	end
+
+	local newLog = {}
+	for _, model in ipairs(found) do
+		table.insert(newLog, {
+			raw = model.Name,
+			name = carName(model.Name),
+			path = displayPath(model),
+		})
+	end
+
+	if not sameModels(newCarsRaw, currentRaw) then
+		cars = newCars
+		rebuildCarsRows()
+	end
+
+	if not sameModels(rawNames, (function()
+		local t = {}
+		for _, e in ipairs(allModels) do
+			table.insert(t, e.raw)
+		end
+		return t
+	end)()) then
+		allModels = newLog
+		rebuildLogRows()
+	end
+
 	updateCounts()
 end
 
@@ -445,6 +690,107 @@ local function setMinimized(value)
 		window.Position = pill.Position
 		window.Visible = true
 		pill.Visible = false
+	end
+end
+
+local function setTab(tab)
+	activeTab = tab
+	local carsActive = tab == "cars"
+
+	carsPage.Visible = carsActive
+	logPage.Visible = not carsActive
+
+	if carsActive then
+		carsTab.BackgroundColor3 = COLORS.accent
+		carsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+		logTab.BackgroundColor3 = COLORS.surface
+		logTab.TextColor3 = COLORS.muted
+	else
+		carsTab.BackgroundColor3 = COLORS.surface
+		carsTab.TextColor3 = COLORS.muted
+		logTab.BackgroundColor3 = COLORS.accent
+		logTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+	end
+end
+
+local function showTextOverlay(text)
+	local overlay = Instance.new("Frame")
+	overlay.Name = "CopyOverlay"
+	overlay.Size = UDim2.fromScale(1, 1)
+	overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	overlay.BackgroundTransparency = 0.2
+	overlay.BorderSizePixel = 0
+	overlay.ZIndex = 20
+	overlay.Parent = window
+
+	local box = Instance.new("TextBox")
+	box.Position = UDim2.fromOffset(10, 10)
+	box.Size = UDim2.new(1, -20, 1, -74)
+	box.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+	box.BorderSizePixel = 0
+	box.TextColor3 = COLORS.text
+	box.Font = Enum.Font.Code
+	box.TextSize = 11
+	box.TextWrapped = true
+	box.MultiLine = true
+	box.ClearTextOnFocus = false
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box.TextYAlignment = Enum.TextYAlignment.Top
+	box.Text = text
+	box.ZIndex = 21
+	box.Parent = overlay
+
+	local boxCorner = Instance.new("UICorner")
+	boxCorner.CornerRadius = UDim.new(0, 8)
+	boxCorner.Parent = box
+
+	local hint = Instance.new("TextLabel")
+	hint.AnchorPoint = Vector2.new(0.5, 0.5)
+	hint.Position = UDim2.new(0.5, 0, 1, -52)
+	hint.Size = UDim2.new(1, -20, 0, 14)
+	hint.BackgroundTransparency = 1
+	hint.Font = Enum.Font.Gotham
+	hint.TextSize = 10
+	hint.TextColor3 = COLORS.muted
+	hint.Text = "Click the text, Ctrl+A, then Ctrl+C"
+	hint.ZIndex = 21
+	hint.Parent = overlay
+
+	local close = Instance.new("TextButton")
+	close.AnchorPoint = Vector2.new(0.5, 0.5)
+	close.Position = UDim2.new(0.5, 0, 1, -26)
+	close.Size = UDim2.new(0.4, 0, 0, 26)
+	close.BackgroundColor3 = COLORS.surface
+	close.BorderSizePixel = 0
+	close.AutoButtonColor = false
+	close.Font = Enum.Font.GothamBold
+	close.TextSize = 12
+	close.TextColor3 = COLORS.text
+	close.Text = "Close"
+	close.ZIndex = 21
+	close.Parent = overlay
+
+	local closeCorner = Instance.new("UICorner")
+	closeCorner.CornerRadius = UDim.new(0, 7)
+	closeCorner.Parent = close
+
+	close.MouseButton1Click:Connect(function()
+		overlay:Destroy()
+	end)
+end
+
+local function copyText(text, button, defaultLabel)
+	local ok = pcall(function()
+		setclipboard(text)
+	end)
+
+	if ok then
+		button.Text = "Copied"
+		task.delay(1.2, function()
+			button.Text = defaultLabel
+		end)
+	else
+		showTextOverlay(text)
 	end
 end
 
@@ -521,74 +867,92 @@ RunService.RenderStepped:Connect(function()
 	end
 
 	local part = mouse.Target
-	if not part or part:IsA("Terrain") then
-		if lastHoverName ~= nil then
-			lastHoverName = nil
-			hoverLabel.Text = "Hovering: —"
-			hoverLabel.TextColor3 = COLORS.muted
-			applyRowHover(nil)
-			hoverHighlight.Enabled = false
-			hoverHighlight.Adornee = nil
-		end
-		return
+	local model = nil
+	if part and not part:IsA("Terrain") then
+		model = part:FindFirstAncestorOfClass("Model") or part
 	end
-
-	local model = part:FindFirstAncestorOfClass("Model") or part
 
 	local character = player.Character
-	if character and (model == character or model:IsDescendantOf(character)) then
+	if model and character and (model == character or model:IsDescendantOf(character)) then
+		model = nil
+	end
+
+	local raw = model and model.Name or nil
+	if raw == lastHoverName then
+		return
+	end
+	lastHoverName = raw
+
+	if not model then
+		hoverLabel.Text = "Hovering: —"
+		hoverLabel.TextColor3 = COLORS.muted
+		applyRowHover(nil)
+		hoverHighlight.Enabled = false
+		hoverHighlight.Adornee = nil
 		return
 	end
 
-	local name = model.Name
-	if name == lastHoverName then
-		return
-	end
-	lastHoverName = name
-
-	local isCar = rowsByName[name] ~= nil
-
-	hoverLabel.Text = "Hovering: " .. name
-	hoverLabel.TextColor3 = isCar and COLORS.accent or COLORS.text
-
-	applyRowHover(isCar and name or nil)
+	local isCar = carsByRaw[raw] ~= nil
 
 	if isCar then
+		hoverLabel.Text = "Hovering: " .. carName(raw)
+		hoverLabel.TextColor3 = COLORS.accent
 		hoverHighlight.Adornee = model
 		hoverHighlight.Enabled = true
 	else
+		hoverLabel.Text = "Hovering: " .. raw
+		hoverLabel.TextColor3 = COLORS.text
 		hoverHighlight.Enabled = false
 		hoverHighlight.Adornee = nil
 	end
+
+	applyRowHover(isCar and raw or nil)
 end)
 
 -- Hover styles
-minimizeButton.MouseEnter:Connect(function()
-	minimizeButton.BackgroundColor3 = COLORS.surfaceHover
-	minimizeButton.TextColor3 = COLORS.text
+local function addHover(button, normal, hover, normalText, hoverText)
+	button.MouseEnter:Connect(function()
+		button.BackgroundColor3 = hover
+		if hoverText then
+			button.TextColor3 = hoverText
+		end
+	end)
+	button.MouseLeave:Connect(function()
+		button.BackgroundColor3 = normal
+		if normalText then
+			button.TextColor3 = normalText
+		end
+	end)
+end
+
+addHover(minimizeButton, COLORS.surface, COLORS.surfaceHover, COLORS.muted, COLORS.text)
+addHover(closeButton, COLORS.surface, COLORS.danger, COLORS.muted, Color3.fromRGB(255, 255, 255))
+addHover(openButton, COLORS.accent, COLORS.accentHover)
+addHover(copyListButton, COLORS.surface, COLORS.surfaceHover)
+addHover(copyLuaButton, COLORS.surface, COLORS.surfaceHover)
+
+carsTab.MouseEnter:Connect(function()
+	if activeTab ~= "cars" then
+		carsTab.BackgroundColor3 = COLORS.surfaceHover
+	end
 end)
 
-minimizeButton.MouseLeave:Connect(function()
-	minimizeButton.BackgroundColor3 = COLORS.surface
-	minimizeButton.TextColor3 = COLORS.muted
+carsTab.MouseLeave:Connect(function()
+	if activeTab ~= "cars" then
+		carsTab.BackgroundColor3 = COLORS.surface
+	end
 end)
 
-closeButton.MouseEnter:Connect(function()
-	closeButton.BackgroundColor3 = COLORS.danger
-	closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+logTab.MouseEnter:Connect(function()
+	if activeTab ~= "log" then
+		logTab.BackgroundColor3 = COLORS.surfaceHover
+	end
 end)
 
-closeButton.MouseLeave:Connect(function()
-	closeButton.BackgroundColor3 = COLORS.surface
-	closeButton.TextColor3 = COLORS.muted
-end)
-
-openButton.MouseEnter:Connect(function()
-	openButton.BackgroundColor3 = COLORS.accentHover
-end)
-
-openButton.MouseLeave:Connect(function()
-	openButton.BackgroundColor3 = COLORS.accent
+logTab.MouseLeave:Connect(function()
+	if activeTab ~= "log" then
+		logTab.BackgroundColor3 = COLORS.surface
+	end
 end)
 
 -- Events
@@ -607,16 +971,54 @@ closeButton.MouseButton1Click:Connect(function()
 	end)
 end)
 
--- Initial scan, then keep it fresh as cars stream in/out
+carsTab.MouseButton1Click:Connect(function()
+	setTab("cars")
+end)
+
+logTab.MouseButton1Click:Connect(function()
+	setTab("log")
+end)
+
+copyListButton.MouseButton1Click:Connect(function()
+	if #allModels == 0 then
+		return
+	end
+
+	local lines = {}
+	for _, entry in ipairs(allModels) do
+		table.insert(lines, entry.name .. " | " .. entry.path)
+	end
+
+	copyText(table.concat(lines, "\n"), copyListButton, "Copy list")
+end)
+
+copyLuaButton.MouseButton1Click:Connect(function()
+	if #cars == 0 then
+		return
+	end
+
+	local lines = { "local JUNKYARD_CARS = {" }
+	for _, entry in ipairs(cars) do
+		table.insert(lines, '\t"' .. entry.name .. '",')
+	end
+	table.insert(lines, "}")
+
+	copyText(table.concat(lines, "\n"), copyLuaButton, "Copy Lua")
+end)
+
+-- Initial state
+setTab("cars")
 scanCars()
 updateCounts()
 
-gui.Parent = playerGui
-print("[Junkyard] ready")
-
 task.spawn(function()
-	while gui.Parent do
-		scanCars()
+	while true do
 		task.wait(2)
+		if not gui.Parent then
+			break
+		end
+		scanCars()
 	end
 end)
+
+gui.Parent = playerGui
