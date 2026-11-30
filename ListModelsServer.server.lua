@@ -1,4 +1,4 @@
--- Module Dump GUI · Android-aware · PS Scripts aware
+-- Module Dump GUI · Android-aware · remote finder
 print("[Dump] loading")
 
 local Players = game:GetService("Players")
@@ -15,46 +15,34 @@ local CHUNK_CHARS = 1400
 local MAX_PARTS = 6
 local VIEW_LIMIT = 20000
 
+local REMOTE_NAMES = {
+	"OrderJobParts", "OpenPartDelivery", "PickupLoosePart", "TouchLoosePart",
+	"RepairPart", "InstallEngineComponent", "InstallChassisPart",
+	"DetachEngineComponent", "DetachChassisPart", "PreviewJobParts",
+	"AcceptCustomerJob", "CompleteCustomerJob", "CancelCustomerJob", "DeclineCustomerJob",
+	"BuyStorePart", "WithdrawPart", "PickupPart", "StorePart",
+}
+
 local TARGETS = {
 	{ label = "CustomerJobCmds",  base = "PS", path = { "Modules", "CustomerJobCmds" } },
 	{ label = "CustomerJob",      base = "RS", path = { "Shared", "Types", "CustomerJob" } },
-	{ label = "Customer",         base = "RS", path = { "Shared", "Types", "Customer" } },
 	{ label = "Locations",        base = "RS", path = { "Shared", "Types", "Locations" } },
 	{ label = "CustomerJobParts", base = "RS", path = { "Shared", "CustomerJobParts" } },
 	{ label = "EnginePartCmds",   base = "RS", path = { "Shared", "EnginePartCmds" } },
 	{ label = "ChassisPartCmds",  base = "RS", path = { "Shared", "ChassisPartCmds" } },
 	{ label = "PartCondition",    base = "RS", path = { "Shared", "PartCondition" } },
 	{ label = "CarAssembly",      base = "RS", path = { "Shared", "CarAssembly" } },
-	{ label = "PartRules",        base = "RS", path = { "Shared", "PartRules" } },
 	{ label = "PartDelivery",     base = "RS", path = { "Shared", "PartDelivery" } },
 	{ label = "DetachedPart",     base = "RS", path = { "Shared", "DetachedPart" } },
-	{ label = "Customers",        base = "RS", path = { "Shared", "Directory", "Customers" } },
 	{ label = "WorldTeleport",    base = "PS", path = { "Modules", "WorldTeleport" } },
 	{ label = "ClientData",       base = "PS", path = { "Modules", "ClientData" } },
 	{ label = "PartInfo",         base = "PS", path = { "Modules", "PartInfo" } },
 	{ label = "CarPartCmds",      base = "PS", path = { "Modules", "CarPartCmds" } },
 	{ label = "PlayerItemCmds",   base = "PS", path = { "Modules", "PlayerItemCmds" } },
 	{ label = "ShopMachines",     base = "RS", path = { "Shared", "ShopMachines" } },
-	{ label = "PartRules2",       base = "RS", path = { "Shared", "PartFamilies" } },
+	{ label = "PartFamilies",     base = "RS", path = { "Shared", "PartFamilies" } },
 	{ label = "ProximityPromptManager", base = "RS", path = { "Shared", "ProximityPromptManager" } },
 }
-
--- auto-discover LocalScripts under PlayerScripts.Scripts
-do
-	local ps = player:FindFirstChild("PlayerScripts")
-	local scriptsFolder = ps and ps:FindFirstChild("Scripts")
-	if scriptsFolder then
-		for _, child in ipairs(scriptsFolder:GetChildren()) do
-			if child:IsA("LocalScript") then
-				TARGETS[#TARGETS + 1] = {
-					label = "S_" .. child.Name,
-					base = "PS",
-					path = { "Scripts", child.Name },
-				}
-			end
-		end
-	end
-end
 
 local function baseOf(name)
 	if name == "PS" then
@@ -73,11 +61,17 @@ local function resolve(base, path)
 	return node
 end
 
+local function isScript(inst)
+	return inst:IsA("ModuleScript")
+		or inst:IsA("LocalScript")
+		or inst:IsA("Script")
+end
+
 local function readSource(module)
 	if not module then
 		return nil, "missing"
 	end
-	if not (module:IsA("ModuleScript") or module:IsA("LocalScript") or module:IsA("Script")) then
+	if not isScript(module) then
 		return nil, "not a script (" .. module.ClassName .. ")"
 	end
 
@@ -102,6 +96,13 @@ local function readSource(module)
 	end
 
 	return nil, "no source"
+end
+
+local function lineAt(src, pos)
+	local before = src:sub(1, pos):match("([^\n]*)$") or ""
+	local after = src:sub(pos):match("^([^\n]*)") or ""
+	local line = (before .. after):gsub("^%s+", ""):gsub("%s+$", "")
+	return line
 end
 
 -- ============ storage ============
@@ -310,12 +311,14 @@ local function makeButton(text, x, y, w, color, parent)
 	return b
 end
 
-local dumpAllBtn = makeButton("Dump all", 10, 36, 90, C.accent)
-local saveBtn = makeButton("Save file", 104, 36, 90)
-local copyBtn = makeButton("Copy all", 198, 36, 90)
-local whereBtn = makeButton("Where?", 292, 36, 80)
-local oneBtn = makeButton("One file", 376, 36, 90)
-local stopBtn = makeButton("TERMINATE", W - 110, 36, 100, Color3.fromRGB(120, 40, 40))
+local dumpAllBtn = makeButton("Dump all", 10, 36, 82, C.accent)
+local saveBtn = makeButton("Save", 96, 36, 58)
+local copyBtn = makeButton("Copy", 158, 36, 58)
+local whereBtn = makeButton("Where?", 220, 36, 62)
+local oneBtn = makeButton("One", 286, 36, 52)
+local findBtn = makeButton("FIND REMOTES", 342, 36, 108, Color3.fromRGB(60, 100, 60))
+local treeBtn = makeButton("Tree", 454, 36, 52)
+local stopBtn = makeButton("TERMINATE", 560, 36, 92, Color3.fromRGB(120, 40, 40))
 
 -- module list
 local listFrame = Instance.new("ScrollingFrame")
@@ -371,7 +374,7 @@ viewer.TextXAlignment = Enum.TextXAlignment.Left
 viewer.TextYAlignment = Enum.TextYAlignment.Top
 viewer.TextWrapped = true
 viewer.TextColor3 = C.text
-viewer.Text = "select a module on the left"
+viewer.Text = "press FIND REMOTES"
 viewer.Parent = viewerFrame
 
 viewer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
@@ -443,8 +446,8 @@ local function tryClipboard(text)
 end
 
 local function currentText()
-	if selected and sources[selected] then
-		return sources[selected]
+	if selected and TARGETS[selected] then
+		return sources[TARGETS[selected].label] or ""
 	end
 	return ""
 end
@@ -490,8 +493,9 @@ end
 
 local function selectTarget(index)
 	if not running then return end
-	selected = index
 	local target = TARGETS[index]
+	if not target then return end
+	selected = index
 
 	for i, b in ipairs(rowButtons) do
 		if i == index then
@@ -501,8 +505,10 @@ local function selectTarget(index)
 		end
 	end
 
-	if sources[index] then
-		local src = sources[index]
+	local key = target.label
+
+	if sources[key] then
+		local src = sources[key]
 		viewer.Text = #src > VIEW_LIMIT
 			and (src:sub(1, VIEW_LIMIT) .. "\n\n… truncated for display (" .. #src .. " chars total)")
 			or src
@@ -511,8 +517,12 @@ local function selectTarget(index)
 		return
 	end
 
-	local module = resolve(target.base, target.path)
-	local src, err = readSource(module)
+	local inst = target.inst
+	if not inst and target.base then
+		inst = resolve(target.base, target.path)
+	end
+
+	local src, err = readSource(inst)
 	if not src then
 		viewer.Text = "-- " .. target.label .. ": " .. tostring(err)
 		paintRow(index, C.bad)
@@ -520,7 +530,7 @@ local function selectTarget(index)
 		return
 	end
 
-	sources[index] = src
+	sources[key] = src
 	paintRow(index, C.ok)
 	viewer.Text = #src > VIEW_LIMIT
 		and (src:sub(1, VIEW_LIMIT) .. "\n\n… truncated for display (" .. #src .. " chars total)")
@@ -529,32 +539,229 @@ local function selectTarget(index)
 	setStatus(target.label .. " · " .. #src .. " chars", C.ok)
 end
 
-for index, target in ipairs(TARGETS) do
-	local row = Instance.new("TextButton")
-	row.LayoutOrder = index
-	row.Size = UDim2.new(1, 0, 0, 24)
-	row.BackgroundColor3 = C.surface
-	row.BorderSizePixel = 0
-	row.AutoButtonColor = false
-	row.Font = Enum.Font.Gotham
-	row.TextSize = 10
-	row.TextXAlignment = Enum.TextXAlignment.Left
-	row.TextTruncate = Enum.TextTruncate.AtEnd
-	row.TextColor3 = C.muted
-	row.Text = "  " .. target.label
-	row.Parent = listFrame
+local function renderList()
+	for _, child in ipairs(listFrame:GetChildren()) do
+		if child:IsA("TextButton") then
+			child:Destroy()
+		end
+	end
+	rowButtons = {}
 
-	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+	for index, target in ipairs(TARGETS) do
+		local row = Instance.new("TextButton")
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, 0, 0, 24)
+		row.BackgroundColor3 = C.surface
+		row.BorderSizePixel = 0
+		row.AutoButtonColor = false
+		row.Font = Enum.Font.Gotham
+		row.TextSize = 10
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.TextTruncate = Enum.TextTruncate.AtEnd
+		row.TextColor3 = C.muted
+		row.Text = "  " .. target.label
+		row.Parent = listFrame
 
-	local rowPad = Instance.new("UIPadding", row)
-	rowPad.PaddingLeft = UDim.new(0, 6)
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
 
-	row.MouseButton1Click:Connect(function()
-		selectTarget(index)
-	end)
+		local rowPad = Instance.new("UIPadding", row)
+		rowPad.PaddingLeft = UDim.new(0, 6)
 
-	rowButtons[index] = row
+		row.MouseButton1Click:Connect(function()
+			selectTarget(index)
+		end)
+
+		rowButtons[index] = row
+	end
 end
+
+local function addTarget(target, prepend)
+	for _, existing in ipairs(TARGETS) do
+		if existing.label == target.label then
+			return false
+		end
+	end
+	if prepend then
+		table.insert(TARGETS, 1, target)
+	else
+		TARGETS[#TARGETS + 1] = target
+	end
+	return true
+end
+
+local function showText(label, text)
+	sources[label] = text
+	addTarget({ label = label })
+	renderList()
+	for i, t in ipairs(TARGETS) do
+		if t.label == label then
+			selectTarget(i)
+			return
+		end
+	end
+end
+
+-- ============ scanning ============
+local function collectScripts(node, prefix, out)
+	if #out > 900 then return end
+	for _, child in ipairs(node:GetChildren()) do
+		local path = prefix .. "." .. child.Name
+		if isScript(child) then
+			out[#out + 1] = { inst = child, path = path, cls = child.ClassName }
+		end
+		collectScripts(child, path, out)
+	end
+end
+
+local function buildTreeText()
+	local lines = {}
+	local count = 0
+
+	local function rec(node, depth)
+		if depth > 7 or count > 500 then return end
+		for _, child in ipairs(node:GetChildren()) do
+			count += 1
+			if count > 500 then return end
+			local tag
+			if isScript(child) then
+				tag = "  <" .. child.ClassName .. ">"
+			elseif child:IsA("Folder") or child:IsA("ScreenGui") then
+				tag = "  (" .. child.ClassName .. ")"
+			else
+				tag = ""
+			end
+			lines[#lines + 1] = string.rep("  ", depth) .. child.Name .. tag
+			rec(child, depth + 1)
+		end
+	end
+
+	local ps = player:FindFirstChild("PlayerScripts")
+	if ps then
+		lines[#lines + 1] = "=== PlayerScripts ==="
+		rec(ps, 1)
+	end
+	local pg = player:FindFirstChild("PlayerGui")
+	if pg then
+		lines[#lines + 1] = ""
+		lines[#lines + 1] = "=== PlayerGui ==="
+		rec(pg, 1)
+	end
+
+	return table.concat(lines, "\n")
+end
+
+local function scanForRemotes()
+	if not running then return end
+
+	task.spawn(function()
+		setStatus("collecting scripts…", C.accent)
+
+		local scripts = {}
+		local ps = player:FindFirstChild("PlayerScripts")
+		if ps then collectScripts(ps, "PlayerScripts", scripts) end
+		local pg = player:FindFirstChild("PlayerGui")
+		if pg then collectScripts(pg, "PlayerGui", scripts) end
+
+		local report = {}
+		local hits = {}
+		local okCount, failCount = 0, 0
+
+		for i, entry in ipairs(scripts) do
+			if not running then return end
+			if i % 4 == 0 then
+				setStatus(("scanning %d/%d"):format(i, #scripts), C.accent)
+				task.wait()
+			end
+
+			local src = readSource(entry.inst)
+			if src then
+				okCount += 1
+				local found = {}
+				for _, name in ipairs(REMOTE_NAMES) do
+					local pos, count = 1, 0
+					local samples = {}
+					while true do
+						local s, e = src:find(name, pos, true)
+						if not s then break end
+						count += 1
+						if #samples < 3 then
+							samples[#samples + 1] = lineAt(src, s)
+						end
+						pos = e + 1
+					end
+					if count > 0 then
+						found[#found + 1] = { name = name, count = count, samples = samples }
+					end
+				end
+				if #found > 0 then
+					hits[#hits + 1] = { entry = entry, src = src, found = found }
+				end
+			else
+				failCount += 1
+			end
+		end
+
+		if not running then return end
+
+		report[#report + 1] = "===== REMOTE SCAN ====="
+		report[#report + 1] = ("scripts found: %d"):format(#scripts)
+		report[#report + 1] = ("decompiled: %d   failed: %d"):format(okCount, failCount)
+		report[#report + 1] = ("scripts with hits: %d"):format(#hits)
+		report[#report + 1] = ""
+
+		if #hits == 0 then
+			report[#report + 1] = "no remote calls found."
+			report[#report + 1] = ""
+			report[#report + 1] = "the UI code is probably not under PlayerScripts/PlayerGui,"
+			report[#report + 1] = "or decompile is returning nothing for LocalScripts."
+		end
+
+		for _, hit in ipairs(hits) do
+			report[#report + 1] = ("--- %s  [%s]"):format(hit.entry.path, hit.entry.cls)
+			report[#report + 1] = ("    chars: %d"):format(#hit.src)
+			for _, f in ipairs(hit.found) do
+				report[#report + 1] = ("    %s  x%d"):format(f.name, f.count)
+				for _, s in ipairs(f.samples) do
+					report[#report + 1] = "      | " .. s:sub(1, 200)
+				end
+			end
+			report[#report + 1] = ""
+		end
+
+		local text = table.concat(report, "\n")
+		sources["SCAN"] = text
+
+		-- add each hit script as a selectable target
+		local firstHitLabel = nil
+		for _, hit in ipairs(hits) do
+			local label = "HIT_" .. hit.entry.path
+				:gsub("^PlayerScripts%.", "PS_")
+				:gsub("^PlayerGui%.", "PG_")
+				:gsub("[^%w_]", "_")
+			sources[label] = hit.src
+			addTarget({ label = label, inst = hit.entry.inst }, true)
+			firstHitLabel = firstHitLabel or label
+		end
+
+		addTarget({ label = "SCAN" }, true)
+		renderList()
+
+		viewer.Text = text
+		splitText(text)
+		setStatus(("scan done · %d hits"):format(#hits), #hits > 0 and C.ok or C.bad)
+
+		for i, t in ipairs(TARGETS) do
+			if t.label == "SCAN" then
+				selected = i
+				selectTarget(i)
+				break
+			end
+		end
+	end)
+end
+
+-- ============ build list ============
+renderList()
 
 -- ============ dump all ============
 dumpAllBtn.MouseButton1Click:Connect(function()
@@ -564,7 +771,7 @@ dumpAllBtn.MouseButton1Click:Connect(function()
 
 		local dir = resolveDir(true)
 		if dir == false then
-			setStatus("no writable folder — use Copy all", C.bad)
+			setStatus("no writable folder — use Copy", C.bad)
 		else
 			setStatus("saving to " .. (dir == "" and "executor workspace" or dir), C.accent)
 		end
@@ -574,12 +781,19 @@ dumpAllBtn.MouseButton1Click:Connect(function()
 
 		for index, target in ipairs(TARGETS) do
 			if not running then return end
+			if target.label == "SCAN" or target.label == "TREE" then
+				continue
+			end
 
-			local module = resolve(target.base, target.path)
-			local src, err = readSource(module)
+			local inst = target.inst
+			if not inst and target.base then
+				inst = resolve(target.base, target.path)
+			end
+
+			local src, err = readSource(inst)
 
 			if src then
-				sources[index] = src
+				sources[target.label] = src
 				paintRow(index, C.ok)
 				okCount += 1
 
@@ -622,7 +836,7 @@ saveBtn.MouseButton1Click:Connect(function()
 		setStatus("nothing selected", C.bad)
 		return
 	end
-	local label = TARGETS[selected].label
+	local label = TARGETS[selected] and TARGETS[selected].label or "out"
 	local path, err = saveText("cj_" .. label .. ".lua", text)
 	if path then
 		setStatus("saved → " .. path, C.ok)
@@ -635,17 +849,17 @@ end)
 -- ============ one file ============
 oneBtn.MouseButton1Click:Connect(function()
 	if not running then return end
-	if #sources == 0 then
-		setStatus("dump first", C.warn)
-		return
-	end
-
 	local combined = {}
-	for index, target in ipairs(TARGETS) do
-		if sources[index] then
+	for _, target in ipairs(TARGETS) do
+		local src = sources[target.label]
+		if src then
 			combined[#combined + 1] = ("===== %s ====="):format(target.label)
-			combined[#combined + 1] = sources[index]
+			combined[#combined + 1] = src
 		end
+	end
+	if #combined == 0 then
+		setStatus("nothing loaded", C.warn)
+		return
 	end
 
 	local text = table.concat(combined, "\n\n")
@@ -688,16 +902,33 @@ whereBtn.MouseButton1Click:Connect(function()
 	end
 
 	if dir == false then
-		print("")
-		print("no shared storage writable.")
-		print("fall back to Copy all / P1-P6, or check the executor's")
-		print("storage permission in Android settings.")
 		setStatus("no writable folder — copy instead", C.bad)
 	elseif dir == "" then
 		setStatus("saving to executor workspace", C.warn)
 	else
 		setStatus("saving to " .. dir, C.ok)
 	end
+end)
+
+-- ============ find remotes ============
+findBtn.MouseButton1Click:Connect(function()
+	if not running then return end
+	findBtn.Text = "scanning…"
+	task.delay(0.1, function()
+		if running and findBtn.Parent then findBtn.Text = "FIND REMOTES" end
+	end)
+	scanForRemotes()
+end)
+
+-- ============ tree ============
+treeBtn.MouseButton1Click:Connect(function()
+	if not running then return end
+	local text = buildTreeText()
+	print("")
+	print(text)
+	print("")
+	showText("TREE", text)
+	setStatus("tree built", C.ok)
 end)
 
 -- ============ copy ============
@@ -719,7 +950,7 @@ copyBtn.MouseButton1Click:Connect(function()
 	end
 
 	task.delay(1.5, function()
-		if copyBtn.Parent then copyBtn.Text = "Copy all" end
+		if copyBtn.Parent then copyBtn.Text = "Copy" end
 	end)
 end)
 
@@ -738,7 +969,7 @@ for i, b in ipairs(partButtons) do
 			b.Text = "P" .. i .. " ✓"
 			setStatus(("part %d/%d copied · %d chars"):format(i, #chunks, #text), C.ok)
 		else
-			setStatus("part " .. i .. " blocked · use Save file", C.bad)
+			setStatus("part " .. i .. " blocked · use Save", C.bad)
 		end
 		task.delay(1.4, function()
 			if b.Parent then b.Text = "P" .. i end
@@ -788,25 +1019,36 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 -- ============ boot ============
-setStatus("loaded · press Dump all")
+setStatus("loaded")
 
 local dir = resolveDir(true)
 if dir == false then
-	print("[Dump] WARNING: no writable storage — use Copy all")
+	print("[Dump] WARNING: no writable storage — use Copy")
 elseif dir == "" then
-	print("[Dump] saving to executor workspace (not shared storage)")
+	print("[Dump] saving to executor workspace")
 else
 	print("[Dump] saving to " .. dir)
 end
 
-print("[Dump] targets: " .. #TARGETS)
-for _, t in ipairs(TARGETS) do
-	if t.label:sub(1, 2) == "S_" then
-		print("  script found: " .. t.label)
+-- boot tree of PlayerScripts so the structure is visible immediately
+do
+	local lines = {}
+	local ps = player:FindFirstChild("PlayerScripts")
+	if ps then
+		local function rec(node, depth)
+			if depth > 5 then return end
+			for _, child in ipairs(node:GetChildren()) do
+				local mark = isScript(child) and " *" or ""
+				print(string.rep("  ", depth) .. child.Name .. " (" .. child.ClassName .. ")" .. mark)
+				rec(child, depth + 1)
+			end
+		end
+		print("[Dump] ===== PlayerScripts tree =====")
+		rec(ps, 1)
 	end
 end
 
-selectTarget(1)
+print("[Dump] targets: " .. #TARGETS)
 
 gui.Parent = playerGui
 print("[Dump] ready")
