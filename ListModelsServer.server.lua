@@ -1,5 +1,5 @@
--- Job Loop v12 · fixed lane workers, part IDs, loose → inventory
-print("[JobLoop] loading v12")
+-- Job Loop v13 · slot dispatch repair (no priority)
+print("[JobLoop] loading v13")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -36,15 +36,17 @@ local RF = Rem and Rem:FindFirstChild("Functions")
 local RE = Rem and Rem:FindFirstChild("Events")
 
 local DIRECT_BUY = true
-local LANES = { Rust = 3, Wear = 3, Charge = 2 }
+local FACTORS = { "Rust", "Wear", "Charge" }
+local LANES = { Rust = 3, Wear = 3, Charge = 3 }
 local PART_MAX_TRIES = 60
-
-local PRIO_PRESETS = { { "Rust", "Wear" }, { "Wear", "Rust" } }
-local prioIdx = 1
-local FACTOR_PRIORITY = PRIO_PRESETS[1]
 
 local gui = nil
 local state = { auto = true, busy = false, action = "starting", job = nil }
+local pipe = { id = nil, phase = "teardown", stuck = 0, retries = 0, ordered = false, warned = false }
+
+local supplyRunning = false
+local supplyAttempted = {}
+local attemptedOffers = {}
 
 local logLines, LOG_MAX = {}, 300
 local function log(msg)
@@ -360,7 +362,7 @@ local function machinesByFactor()
 	if machineCache.by.Rust and os.clock() - machineCache.at < 10 then return machineCache.by end
 	local list = machineModels()
 	local by = {}
-	for _, factor in ipairs({ "Rust", "Wear", "Charge" }) do
+	for _, factor in ipairs(FACTORS) do
 		local got = nil
 		if ShopMachines and type(ShopMachines.FindByFactor) == "function" then
 			local ok, name = pcall(ShopMachines.FindByFactor, factor)
@@ -411,9 +413,9 @@ local function collectLoose()
 	local debris = WS:FindFirstChild("__DEBRIS")
 	local loose = debris and debris:FindFirstChild("LooseParts")
 	local function consider(inst, cat, root)
-		if seen[inst] then return end
-		seen[inst] = true
 		local top = root and topLoose(root, inst, cat) or inst
+		if seen[top] then return end
+		seen[top] = true
 		out[#out + 1] = {
 			inst = top, cat = cat,
 			dmg = tonumber(top:GetAttribute("Damage")) or 100,
@@ -441,6 +443,15 @@ local function invalidateLoose() looseCache.at = 0 end
 local function findDetached(cat)
 	for _, e in ipairs(collectLoose()) do if e.cat == cat then return e.inst end end
 	return nil
+end
+
+local function waitForLoose(cat, secs)
+	local t0 = os.clock()
+	while os.clock() - t0 < secs do
+		if findDetached(cat) then return true end
+		task.wait(0.1)
+	end
+	return false
 end
 
 local function topWithCat(car, d, cat)
@@ -496,30 +507,45 @@ local function releaseMounts()
 	if n > 0 then log("released " .. n .. " pinned part(s)") end
 end
 
--- ================= docking + repair =================
+-- ================= docking + slot repair =================
 local dockSig = setmetatable({}, { __mode = "k" })
+local skipFactor = setmetatable({}, { __mode = "k" })
+
+local function setSkipped(inst, factor)
+	local t = skipFactor[inst]
+	if not t then t = {}; skipFactor[inst] = t end
+	t[factor] = true
+end
+
+local function isSkipped(inst, factor)
+	local t = skipFactor[inst]
+	return t ~= nil and t[factor] == true
+end
+
 local function dockPart(inst, machine)
+	if not inst or not machine then return false end
 	if dockSig[inst] == machine then return true end
 	local piv = nil
 	if ShopMachines and type(ShopMachines.DockPivot) == "function" then
 		local ok, p = pcall(ShopMachines.DockPivot, machine, inst)
-		if ok then piv = p end
+		if ok and p then piv = p end
 	end
 	if not piv and ShopMachines and type(ShopMachines.GetMount) == "function" then
 		local ok, p = pcall(function() return ShopMachines.GetMount(machine) end)
 		if ok and typeof(p) == "CFrame" then piv = p end
 	end
-	if piv then pcall(function() inst:PivotTo(piv) end) end
-	if piv and DetachedPart and type(DetachedPart.Pin) == "function" then
+	if not piv then return false end
+	pcall(function() inst:PivotTo(piv) end)
+	if DetachedPart and type(DetachedPart.Pin) == "function" then
 		pcall(DetachedPart.Pin, inst, piv)
 	end
 	pcall(function() inst:SetAttribute("Repairing", true) end)
 	dockSig[inst] = machine
-	return piv ~= nil
+	return true
 end
 
 local function undockPart(inst)
-	if not dockSig[inst] then return end
+	if not inst or not dockSig[inst] then return end
 	pcall(function() inst:SetAttribute("Repairing", false) end)
 	if DetachedPart and type(DetachedPart.Unpin) == "function" then
 		pcall(DetachedPart.Unpin, inst)
@@ -527,79 +553,120 @@ local function undockPart(inst)
 	dockSig[inst] = nil
 end
 
-local skipRepair = setmetatable({}, { __mode = "k" })
+local function refreshEntry(e)
+	if not e or not e.inst or not e.inst.Parent then return false end
+	e.dmg = tonumber(e.inst:GetAttribute("Damage")) or e.dmg or 100
+	e.rust = tonumber(e.inst:GetAttribute("Rust")) or e.rust or 0
+	return true
+end
+
+local function needsFactor(e, factor)
+	if not e or not e.inst or not e.inst.Parent then return false end
+	if isSkipped(e.inst, factor) then return false end
+	if not refreshEntry(e) then return false end
+	if isScrapped(e.cat, e.dmg) then return false end
+	if e.cat == "Battery" then return factor == "Charge" and e.dmg < 100 end
+	if factor == "Charge" then return false end
+	if factor == "Rust" then return e.rust > 0 end
+	if factor == "Wear" then return (100 - e.dmg - e.rust) > 0 end
+	return false
+end
+
+local function eligibleFactors(e)
+	local out = {}
+	if not e then return out end
+	for _, f in ipairs(FACTORS) do
+		if needsFactor(e, f) then out[#out + 1] = f end
+	end
+	return out
+end
 
 local function repairLanes(live)
 	local machines = machinesByFactor()
 	local q = { Rust = {}, Wear = {}, Charge = {} }
 	local inFlight = setmetatable({}, { __mode = "k" })
-	local inFlightCount, active, stop, processed = 0, 0, false, 0
+	local active, processed, stop, inFlightCount = 0, 0, false, 0
 
-	local function needs(e, factor)
-		local inst = e.inst
-		local dmg = tonumber(inst:GetAttribute("Damage")) or 100
-		local rust = tonumber(inst:GetAttribute("Rust")) or 0
-		if e.cat == "Battery" then return factor == "Charge" and dmg < 100 end
-		if factor == "Charge" then return false end
-		if factor == "Rust" then return rust > 0 end
-		if factor == "Wear" then return (100 - dmg - rust) > 0 end
-		return false
+	local function queuedCount()
+		local n = 0
+		for _, f in ipairs(FACTORS) do n = n + #q[f] end
+		return n
+	end
+
+	local function removeFromQueues(inst)
+		for _, f in ipairs(FACTORS) do
+			for i = #q[f], 1, -1 do
+				if q[f][i].inst == inst then table.remove(q[f], i) end
+			end
+		end
 	end
 
 	local function push(e, factor)
-		if not e or skipRepair[e.inst] or inFlight[e.inst] or not machines[factor] then return end
-		if not needs(e, factor) then return end
+		if not e or not e.inst or not machines[factor] then return end
+		if inFlight[e.inst] or isSkipped(e.inst, factor) then return end
+		if not needsFactor(e, factor) then return end
 		for _, x in ipairs(q[factor]) do if x.inst == e.inst then return end end
-		q[factor][#q[factor] + 1] = e
+		local fs = eligibleFactors(e)
+		local entry = { inst = e.inst, cat = e.cat, only = (#fs <= 1) }
+		if entry.only then table.insert(q[factor], 1, entry) else q[factor][#q[factor] + 1] = entry end
+	end
+
+	local function requeue(e, doneFactor)
+		if not e or not e.inst then return end
+		inFlight[e.inst] = nil
+		inFlightCount = math.max(0, inFlightCount - 1)
+		if not refreshEntry(e) then return end
+		for _, f in ipairs(FACTORS) do
+			if f ~= doneFactor then push(e, f) end
+		end
 	end
 
 	for _, e in ipairs(live) do
 		if not isScrapped(e.cat, e.dmg) then
-			for _, f in ipairs(FACTOR_PRIORITY) do push(e, f) end
-			if e.cat == "Battery" then push(e, "Charge") end
+			for _, f in ipairs(eligibleFactors(e)) do push(e, f) end
 		end
 	end
 
 	local summary = {}
-	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
-		summary[#summary + 1] = ("%s=%d"):format(f, #q[f])
-	end
-	log("dock lanes " .. table.concat(summary, " "))
+	for _, f in ipairs(FACTORS) do summary[#summary + 1] = ("%s=%d"):format(f, #q[f]) end
+	log("slot dispatch " .. table.concat(summary, " "))
 
-	for _, factor in ipairs({ "Rust", "Wear", "Charge" }) do
+	for _, factor in ipairs(FACTORS) do
 		local machine = machines[factor]
-		if not machine and #q[factor] > 0 then
-			log("no machine for " .. factor .. " · dropped " .. #q[factor])
+		if not machine then
+			if #q[factor] > 0 then log("no machine for " .. factor .. " · dropped " .. #q[factor]) end
 			q[factor] = {}
-		end
-		if machine then
-			for _ = 1, (LANES[factor] or 1) do
+		else
+			local slots = math.min(LANES[factor] or 3, 3)
+			for _ = 1, slots do
 				active = active + 1
 				task.spawn(function()
 					while gui.Parent and not stop do
 						local e = table.remove(q[factor], 1)
 						if e then
-							if not inFlight[e.inst] and not skipRepair[e.inst] and needs(e, factor) then
-								inFlight[e.inst], inFlightCount = factor, inFlightCount + 1
+							if not inFlight[e.inst] and needsFactor(e, factor) and e.inst.Parent then
+								inFlight[e.inst] = factor
+								inFlightCount = inFlightCount + 1
+								removeFromQueues(e.inst)
+
 								if dockPart(e.inst, machine) then
 									local tries = 0
-									while gui.Parent and needs(e, factor) and tries < PART_MAX_TRIES do
+									while gui.Parent and needsFactor(e, factor) and tries < PART_MAX_TRIES do
 										fire("RepairPart", e.inst, factor, nil)
 										tries = tries + 1
 										task.wait()
 									end
 									undockPart(e.inst)
-									if needs(e, factor) then
-										skipRepair[e.inst] = true
-										log("repair stalled " .. e.cat .. "/" .. factor .. " → skip")
+									if needsFactor(e, factor) then
+										setSkipped(e.inst, factor)
+										log("repair stalled " .. e.cat .. "/" .. factor .. " → skip factor")
 									end
+								else
+									log("dock failed " .. e.cat .. "/" .. factor)
 								end
+
 								processed = processed + 1
-								for _, f in ipairs(FACTOR_PRIORITY) do
-									if f ~= factor then push(e, f) end
-								end
-								if e.cat == "Battery" and factor ~= "Charge" then push(e, "Charge") end
-								inFlight[e.inst], inFlightCount = nil, inFlightCount - 1
+								requeue(e, factor)
 							end
 						else
 							task.wait()
@@ -608,24 +675,20 @@ local function repairLanes(live)
 					active = active - 1
 				end)
 			end
-			log(("lanes %d x %s on %s"):format(LANES[factor], factor, machine.Name))
+			log(("slots %d x %s on %s"):format(slots, factor, machine.Name))
 		end
 	end
 
 	while active > 0 and gui.Parent do
-		local total = 0
-		for _, f in ipairs({ "Rust", "Wear", "Charge" }) do total = total + #q[f] end
-		if total == 0 and inFlightCount == 0 then stop = true; break end
+		if queuedCount() == 0 and inFlightCount == 0 then stop = true; break end
 		task.wait()
 	end
 
-	if processed > 0 then
-		log(("repair round: %d part(s) processed"):format(processed))
-	end
+	if processed > 0 then log(("repair dispatch: %d factor job(s) processed"):format(processed)) end
 	return processed
 end
 
--- ================= detach / install (instant) =================
+-- ================= detach / install =================
 local REMOVE_ORDER = {
 	"Wiring", "IntakeManifold", "ExhaustManifold", "ValveCover", "Block", "EngineBlock", "Radiator",
 }
@@ -734,6 +797,7 @@ local function storePart(inst)
 	if not inst then return false end
 	log("store " .. tostring(inst:GetAttribute("EngineCategory")) .. " id=" .. tostring(partId(inst)))
 	fire("TouchLoosePart", inst)
+	invalidateLoose()
 	local shapes = {
 		{ name = "PickupLoosePart(part)", fn = function() return call("PickupLoosePart", inst) end },
 		{ name = "PickupLoosePart(part,true)", fn = function() return call("PickupLoosePart", inst, true) end },
@@ -742,9 +806,9 @@ local function storePart(inst)
 	}
 	for _, s in ipairs(shapes) do
 		local ok, res = s.fn()
+		invalidateLoose()
 		if not looseStillThere(inst) then
 			invalidateInventory()
-			invalidateLoose()
 			log("  stored via " .. s.name .. " → " .. tostring(res))
 			return true
 		end
@@ -831,10 +895,8 @@ local function ensurePart(cat, job)
 	return false
 end
 
-local supplyRunning = false
-local supplyAttempted = {}
 local function supplyAsync(job, needs)
-	if supplyRunning then return end
+	if supplyRunning or #needs == 0 then return end
 	local keyJob = tostring(field(job, "Id", ""))
 	local pending = {}
 	for _, cat in ipairs(needs) do
@@ -892,7 +954,6 @@ local function taskCats(job)
 end
 
 -- ================= pipeline =================
-local pipe = { id = nil, phase = "teardown", stuck = 0, retries = 0, ordered = false, warned = false }
 local function resetPipe(id)
 	pipe = { id = id, phase = "teardown", stuck = 0, retries = 0, ordered = false, warned = false }
 	supplyAttempted = {}
@@ -900,7 +961,8 @@ end
 
 local function acceptOffer(off)
 	local id = field(off, "Id", nil)
-	if id == nil then return end
+	if id == nil or attemptedOffers[id] then return end
+	attemptedOffers[id] = true
 	log(("accept %s $%s"):format(vehicleName(off), tostring(field(off, "Payment", "?"))))
 	state.action = "accepting"
 	local ok, err = call("AcceptCustomerJob", id)
@@ -1137,7 +1199,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB LOOP v12"
+title.Text = "JOB LOOP v13"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(110, 32)
 title.BackgroundTransparency = 1
@@ -1266,12 +1328,9 @@ label(bayTab, "ENGINE BAY", 12, 10, 120, 14, C.muted, 9)
 local bayList = label(bayTab, "...", 12, 28, CW, 238, C.text)
 local bayTools = label(bayTab, "", 12, 266, CW, 32, C.muted)
 
-local prioBtn = button("PRIO R>W", bayTab, 12, 300, 150, 22, C.surface)
-prioBtn.MouseButton1Click:Connect(function()
-	prioIdx = prioIdx % #PRIO_PRESETS + 1
-	FACTOR_PRIORITY = PRIO_PRESETS[prioIdx]
-	prioBtn.Text = "PRIO " .. table.concat(FACTOR_PRIORITY, ">")
-	log("repair priority: " .. table.concat(FACTOR_PRIORITY, " → "))
+button("Unskip", bayTab, 12, 300, 150, 22, C.surface).MouseButton1Click:Connect(function()
+	skipFactor = setmetatable({}, { __mode = "k" })
+	log("repair skips cleared")
 end)
 
 button("Preview", bayTab, 170, 300, 90, 22, C.surface).MouseButton1Click:Connect(function()
@@ -1512,12 +1571,12 @@ local function render()
 
 	local machines = machinesByFactor()
 	local mt = {}
-	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+	for _, f in ipairs(FACTORS) do
 		local m = machines[f]
 		mt[#mt + 1] = ("%s→%s"):format(f, m and m.Name or "missing")
 	end
 	bayTools.Text = table.concat(mt, "   ")
-		.. ("\nlanes %d/%d/%d · prio %s"):format(LANES.Rust, LANES.Wear, LANES.Charge, table.concat(FACTOR_PRIORITY, " → "))
+		.. ("\nslots %d/%d/%d · no priority"):format(LANES.Rust, LANES.Wear, LANES.Charge)
 
 	refreshLog()
 	setStatus((state.auto and "AUTO · " or "MANUAL · ") .. state.action, state.auto and C.ok or C.muted)
@@ -1583,9 +1642,9 @@ do
 		log("loose attrs: " .. table.concat(keys, ","))
 	end
 	local machines = machinesByFactor()
-	log("lanes: rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
-	log("repair priority: " .. table.concat(FACTOR_PRIORITY, " → "))
-	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+	log("slots rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
+	log("repair: slot dispatch · no priority")
+	for _, f in ipairs(FACTORS) do
 		local m = machines[f]
 		log(f .. " machine: " .. (m and m.Name or "missing"))
 	end
