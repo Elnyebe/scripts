@@ -1,5 +1,5 @@
--- Job Loop v13 · slot dispatch repair (no priority)
-print("[JobLoop] loading v13")
+-- Job Loop v14 · slot repair + missing-part recovery
+print("[JobLoop] loading v14")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -42,7 +42,8 @@ local PART_MAX_TRIES = 60
 
 local gui = nil
 local state = { auto = true, busy = false, action = "starting", job = nil }
-local pipe = { id = nil, phase = "teardown", stuck = 0, retries = 0, ordered = false, warned = false }
+local pipe = { id = nil, phase = "teardown", stuck = 0, retries = 0, stalled = 0, ordered = false, warned = false }
+local lastPhaseSig = ""
 
 local supplyRunning = false
 local supplyAttempted = {}
@@ -189,6 +190,10 @@ local function canonCat(c)
 	return CAT_ALIAS[c] or c
 end
 
+local function catKey(c)
+	return canonCat(c) or c
+end
+
 local function catFromId(id)
 	if type(id) ~= "string" then return nil end
 	local segs = {}
@@ -324,6 +329,15 @@ local function normCat(v)
 	return nil
 end
 
+local function missingCatSet(job)
+	local set = {}
+	for _, m in ipairs(missingParts(job)) do
+		local c = catKey(normCat(m))
+		if c then set[c] = true end
+	end
+	return set
+end
+
 -- ================= world =================
 local carCache = { id = nil, car = nil, at = 0 }
 local function findJobCar(jobId)
@@ -412,12 +426,12 @@ local function collectLoose()
 	local out, seen = {}, {}
 	local debris = WS:FindFirstChild("__DEBRIS")
 	local loose = debris and debris:FindFirstChild("LooseParts")
-	local function consider(inst, cat, root)
-		local top = root and topLoose(root, inst, cat) or inst
+	local function consider(inst, rawCat, root)
+		local top = root and topLoose(root, inst, rawCat) or inst
 		if seen[top] then return end
 		seen[top] = true
 		out[#out + 1] = {
-			inst = top, cat = cat,
+			inst = top, cat = catKey(rawCat),
 			dmg = tonumber(top:GetAttribute("Damage")) or 100,
 			rust = tonumber(top:GetAttribute("Rust")) or 0,
 		}
@@ -441,7 +455,8 @@ end
 local function invalidateLoose() looseCache.at = 0 end
 
 local function findDetached(cat)
-	for _, e in ipairs(collectLoose()) do if e.cat == cat then return e.inst end end
+	local want = catKey(cat)
+	for _, e in ipairs(collectLoose()) do if e.cat == want then return e.inst end end
 	return nil
 end
 
@@ -466,9 +481,11 @@ end
 
 local function findInstalled(car, cat)
 	if not car then return nil end
+	local want = catKey(cat)
 	for _, d in ipairs(car:GetDescendants()) do
-		if d:GetAttribute("EngineCategory") == cat and (d:IsA("Model") or d:IsA("BasePart")) then
-			return topWithCat(car, d, cat)
+		local raw = d:GetAttribute("EngineCategory")
+		if raw and catKey(raw) == want and (d:IsA("Model") or d:IsA("BasePart")) then
+			return topWithCat(car, d, raw)
 		end
 	end
 	return nil
@@ -479,13 +496,13 @@ local function engineParts(car)
 	if epCache.car == car and os.clock() - epCache.at < 0.5 then return epCache.list end
 	local out, seen = {}, {}
 	for _, d in ipairs(car:GetDescendants()) do
-		local cat = d:GetAttribute("EngineCategory")
-		if cat and (d:IsA("Model") or d:IsA("BasePart")) then
-			local top = topWithCat(car, d, cat)
+		local raw = d:GetAttribute("EngineCategory")
+		if raw and (d:IsA("Model") or d:IsA("BasePart")) then
+			local top = topWithCat(car, d, raw)
 			if not seen[top] then
 				seen[top] = true
 				out[#out + 1] = {
-					inst = top, cat = cat,
+					inst = top, cat = catKey(raw),
 					dmg = tonumber(top:GetAttribute("Damage")) or 100,
 					rust = tonumber(top:GetAttribute("Rust")) or 0,
 				}
@@ -723,7 +740,7 @@ local function detach(car, part, cat)
 		list[i](car, part)
 		if not part:IsDescendantOf(car) then
 			detachIdx[key] = i
-			epCache.at, looseCache.at = 0, 0
+			epCache.at, looseCache.at, missCache.at = 0, 0, 0
 			return true
 		end
 	end
@@ -751,7 +768,7 @@ local function install(car, part, cat)
 		local now = findInstalled(car, cat)
 		if now and now ~= had then
 			installIdx[key] = i
-			epCache.at, looseCache.at = 0, 0
+			epCache.at, looseCache.at, missCache.at = 0, 0, 0
 			return true
 		end
 	end
@@ -779,6 +796,7 @@ local function recoverPart(cat, job)
 	local ok, res = call("WithdrawPart", best.uuid)
 	invalidateInventory()
 	invalidateLoose()
+	missCache.at = 0
 	task.wait()
 	if findDetached(cat) then
 		log("  recovered")
@@ -836,7 +854,7 @@ local function previewNeed(job)
 					or field(v, "Sku", nil) or field(v, "SKU", nil) or field(v, "Id", nil)
 				local cat = normCat(field(v, "Category", nil)) or normCat(field(v, "EngineCategory", nil))
 					or catFromId(iid) or catFromId(field(v, "Name", nil))
-				if cat then list[canonCat(cat) or cat] = tostring(iid or field(v, "Name", cat)) end
+				if cat then list[catKey(cat)] = tostring(iid or field(v, "Name", cat)) end
 			end
 		end
 	end
@@ -872,6 +890,7 @@ local function buyDirect(cat, job)
 			fn(sku)
 			if countCat(getInventory(true), cat) > before then
 				invalidateInventory()
+				missCache.at = 0
 				log(("buy %s %s → ok (shape %d)"):format(cat, sku:sub(1, 28), i))
 				return true
 			end
@@ -889,18 +908,23 @@ local function orderOnce(job)
 end
 
 local function ensurePart(cat, job)
+	if findDetached(cat) then return true end
 	if recoverPart(cat, job) then return true end
-	if DIRECT_BUY and buyDirect(cat, job) then return true end
+	if DIRECT_BUY and buyDirect(cat, job) then
+		if recoverPart(cat, job) then return true end
+	end
 	orderOnce(job)
 	return false
 end
 
-local function supplyAsync(job, needs)
+local function supplyAsync(job, needs, force)
 	if supplyRunning or #needs == 0 then return end
 	local keyJob = tostring(field(job, "Id", ""))
 	local pending = {}
 	for _, cat in ipairs(needs) do
 		local key = keyJob .. "|" .. cat
+		if force then supplyAttempted[key] = nil end
+		if findDetached(cat) then continue end
 		if not supplyAttempted[key] then
 			supplyAttempted[key] = true
 			pending[#pending + 1] = cat
@@ -941,21 +965,29 @@ local function openIfBox()
 	log(("open delivery %s → %s"):format(tostring(id), tostring(ok)))
 	invalidateInventory()
 	invalidateLoose()
+	missCache.at = 0
 	return true
 end
 
 local function taskCats(job)
 	local set = {}
 	for _, t in ipairs(getTasks(job)) do
-		local c = normCat(field(t, "Target", nil))
+		local c = catKey(normCat(field(t, "Target", nil)))
 		if c then set[c] = true end
 	end
 	return set
 end
 
+local function targetCats(job)
+	local set = taskCats(job)
+	for cat in pairs(missingCatSet(job)) do set[cat] = true end
+	return set
+end
+
 -- ================= pipeline =================
 local function resetPipe(id)
-	pipe = { id = id, phase = "teardown", stuck = 0, retries = 0, ordered = false, warned = false }
+	pipe = { id = id, phase = "teardown", stuck = 0, retries = 0, stalled = 0, ordered = false, warned = false }
+	lastPhaseSig = ""
 	supplyAttempted = {}
 end
 
@@ -995,14 +1027,25 @@ local function teardownPass(car)
 	return false, prog
 end
 
-local function assemblePass(car, job)
+local function assemblePass(car, job, allowRecover)
+	if allowRecover == nil then allowRecover = true end
 	local loose = collectLoose()
 	local have = {}
 	for _, e in ipairs(loose) do have[e.cat] = true end
 
-	for cat in pairs(taskCats(job)) do
+	for cat in pairs(targetCats(job)) do
 		if not have[cat] and not findInstalled(car, cat) then
-			if recoverPart(cat, job) then loose = collectLoose() end
+			if allowRecover then
+				local got = recoverPart(cat, job)
+				if not got and DIRECT_BUY then
+					got = buyDirect(cat, job)
+					if got then got = recoverPart(cat, job) end
+				end
+				if got then
+					loose = collectLoose()
+					have[cat] = true
+				end
+			end
 		end
 	end
 
@@ -1044,11 +1087,21 @@ local function repairRound(car, job)
 	local have = {}
 	for _, e in ipairs(live) do have[e.cat] = true end
 	local needs = {}
-	for cat in pairs(taskCats(job)) do
+	for cat in pairs(targetCats(job)) do
 		if not findInstalled(car, cat) and not have[cat] then needs[#needs + 1] = cat end
 	end
 	supplyAsync(job, needs)
 	return repairLanes(live)
+end
+
+local function phaseLog(inc, miss)
+	local names = {}
+	for _, m in ipairs(miss) do names[#names + 1] = tostring(normCat(m) or m) end
+	local sig = ("%s|%d|%d|%s"):format(pipe.phase, inc, #miss, table.concat(names, ","))
+	if sig == lastPhaseSig then return end
+	lastPhaseSig = sig
+	log(("phase %s · tasks %d · missing %d%s"):format(
+		pipe.phase, inc, #miss, #names > 0 and (" · " .. table.concat(names, ",")) or ""))
 end
 
 local function autoStep()
@@ -1087,12 +1140,12 @@ local function autoStep()
 	local car = findJobCar(field(job, "Id", nil))
 	if not car then state.action = "waiting for car"; return end
 
-	log(("phase %s · tasks %d · missing %d"):format(pipe.phase, inc, #miss))
+	phaseLog(inc, miss)
 
 	if pipe.phase == "teardown" then
 		local empty, prog = teardownPass(car)
 		if empty then
-			pipe.phase, pipe.stuck = "repair", 0
+			pipe.phase, pipe.stuck, pipe.stalled = "repair", 0, 0
 			log("bay empty → repair")
 		elseif prog > 0 then
 			pipe.stuck = 0
@@ -1113,16 +1166,19 @@ local function autoStep()
 			pipe.phase = "assemble"
 			log("repair done → assemble")
 		end
-		pipe.stuck = 0
+		pipe.stalled = 0
 		return
 	end
 
 	if pipe.phase == "assemble" then
-		local none, prog = assemblePass(car, job)
+		local none, prog = assemblePass(car, job, true)
 		if none then
 			pipe.phase = "verify"
+			pipe.stalled = 0
 			log("all installed → verify")
-		elseif prog == 0 then
+		elseif prog > 0 then
+			pipe.stuck = 0
+		else
 			pipe.phase = "verify"
 			log("assemble stalled → verify")
 		end
@@ -1135,17 +1191,50 @@ local function autoStep()
 			pipe.phase = "done"
 			return
 		end
-		if pipe.retries < 1 then
-			pipe.retries = pipe.retries + 1
-			pipe.phase, pipe.stuck = "teardown", 0
-			log(("verify retry %d · inc %d miss %d"):format(pipe.retries, inc, #miss))
+
+		if #miss > 0 then
+			openIfBox()
+			local cats = {}
+			for cat in pairs(missingCatSet(job)) do cats[#cats + 1] = cat end
+			if #cats > 0 then
+				supplyAsync(job, cats, pipe.stalled % 10 == 1)
+				local none, prog = assemblePass(car, job, pipe.stalled == 0 or pipe.stalled % 5 == 1)
+				if prog > 0 then
+					pipe.phase = "assemble"
+					pipe.stalled = 0
+					log("verify → installed " .. prog .. " recovered part(s)")
+					return
+				end
+				if none then missCache.at = 0 end
+			end
+
+			pipe.stalled = pipe.stalled + 1
+			state.action = ("recover missing %d"):format(#miss)
+			if pipe.stalled == 8 then
+				log(("recover stalled · tasks %d missing %s"):format(inc, table.concat(cats, ",")))
+				pipe.warned = true
+			end
 			return
 		end
-		state.action = ("stuck · tasks %d missing %d"):format(inc, #miss)
-		if not pipe.warned then
-			pipe.warned = true
-			log(("stuck · missing %s"):format(#miss > 0 and table.concat(miss, ",") or "none"))
+
+		if inc > 0 then
+			if pipe.retries < 2 then
+				pipe.retries = pipe.retries + 1
+				pipe.phase = "teardown"
+				pipe.stalled = 0
+				log("verify → teardown retry " .. pipe.retries)
+				return
+			end
+			pipe.stalled = pipe.stalled + 1
+			state.action = ("stuck tasks %d"):format(inc)
+			if pipe.stalled == 8 and not pipe.warned then
+				pipe.warned = true
+				log("stuck · tasks still incomplete, missing none")
+			end
+			return
 		end
+
+		pipe.phase = "done"
 		return
 	end
 
@@ -1199,7 +1288,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB LOOP v13"
+title.Text = "JOB LOOP v14"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(110, 32)
 title.BackgroundTransparency = 1
@@ -1355,7 +1444,7 @@ local function manualAssemble(job)
 	local car = findJobCar(field(job, "Id", nil))
 	if not car then log("no car"); return end
 	state.action = "manual assemble"
-	local none, prog = assemblePass(car, job)
+	local none, prog = assemblePass(car, job, true)
 	log(none and "manual assemble done · full" or ("manual assemble done · " .. prog))
 end
 
@@ -1576,7 +1665,7 @@ local function render()
 		mt[#mt + 1] = ("%s→%s"):format(f, m and m.Name or "missing")
 	end
 	bayTools.Text = table.concat(mt, "   ")
-		.. ("\nslots %d/%d/%d · no priority"):format(LANES.Rust, LANES.Wear, LANES.Charge)
+		.. ("\nslots %d/%d/%d · verify recovery"):format(LANES.Rust, LANES.Wear, LANES.Charge)
 
 	refreshLog()
 	setStatus((state.auto and "AUTO · " or "MANUAL · ") .. state.action, state.auto and C.ok or C.muted)
@@ -1644,6 +1733,7 @@ do
 	local machines = machinesByFactor()
 	log("slots rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
 	log("repair: slot dispatch · no priority")
+	log("verify: missing-part recovery enabled")
 	for _, f in ipairs(FACTORS) do
 		local m = machines[f]
 		log(f .. " machine: " .. (m and m.Name or "missing"))
