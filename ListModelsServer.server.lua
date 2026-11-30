@@ -1,43 +1,19 @@
--- Job Snippet Extractor
-print("[Snip] loading")
+-- Targeted Grabber
+print("[Grab] loading")
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
-local old = playerGui:FindFirstChild("JobSnippetGui")
+local old = playerGui:FindFirstChild("GrabGui")
 if old then old:Destroy() end
 
-local CHUNK_CHARS = 3000
+local CHUNK_CHARS = 3200
 local MAX_PARTS = 6
-
-local TARGETS = {
-	{
-		name = "1 CustomerJobs",
-		path = { "Scripts", "GUIs", "CustomerJobs" },
-		keys = { "OrderJobParts", "PreviewJobParts", "PartVariants" },
-		pad = 45,
-	},
-	{
-		name = "2 PartDelivery",
-		path = { "Scripts", "Game", "PartDelivery Client" },
-		keys = { "OpenPartDelivery", "PickupLoosePart", "TouchLoosePart", "PartDeliveryBox" },
-		pad = 40,
-	},
-	{
-		name = "3 RepairClient",
-		path = { "Scripts", "Game", "Repair Client" },
-		keys = { "RepairPart", "HoldDuration", "PromptTriggered" },
-		pad = 40,
-	},
-	{
-		name = "4 Checklist",
-		path = { "Scripts", "GUIs", "CustomerChecklist" },
-		keys = { "InstallEngineComponent", "RepairEngineComponent", "CompleteCustomerJob" },
-		pad = 22,
-	},
-}
+local W, H = 760, 540
 
 local function isScript(i)
 	return i:IsA("ModuleScript") or i:IsA("LocalScript") or i:IsA("Script")
@@ -59,9 +35,18 @@ local function readSource(module)
 	return nil
 end
 
-local function resolvePath(path)
+local function resolvePS(path)
 	local node = player:FindFirstChild("PlayerScripts")
 	if not node then return nil end
+	for _, seg in ipairs(path) do
+		node = node:FindFirstChild(seg)
+		if not node then return nil end
+	end
+	return node
+end
+
+local function resolveRS(path)
+	local node = ReplicatedStorage
 	for _, seg in ipairs(path) do
 		node = node:FindFirstChild(seg)
 		if not node then return nil end
@@ -77,49 +62,132 @@ local function splitLines(src)
 	return out
 end
 
-local function extract(src, keys, pad)
+local function grabLines(inst, a, b)
+	local src = readSource(inst)
+	if not src then return "decompile failed" end
 	local lines = splitLines(src)
-	local marks = {}
-	for i, line in ipairs(lines) do
-		for _, k in ipairs(keys) do
-			if line:find(k, 1, true) then
-				marks[#marks + 1] = i
-				break
+	a = math.max(1, a)
+	b = math.min(#lines, b)
+	local out = { ("---- lines %d-%d of %d ----"):format(a, b, #lines), "" }
+	for i = a, b do
+		out[#out + 1] = ("%4d| %s"):format(i, lines[i])
+	end
+	return table.concat(out, "\n")
+end
+
+local function remotesText()
+	local out = {}
+	local root = ReplicatedStorage:FindFirstChild("Remotes")
+	if not root then
+		for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+			if d.Name == "Remotes" then root = d break end
+		end
+	end
+	if not root then
+		return "no Remotes instance found"
+	end
+
+	out[#out + 1] = "Remotes: " .. root:GetFullName()
+	out[#out + 1] = ""
+
+	local function rec(node, depth)
+		for _, child in ipairs(node:GetChildren()) do
+			out[#out + 1] = string.rep("  ", depth)
+				.. child.Name .. "  [" .. child.ClassName .. "]"
+			if child:IsA("Folder") or child:IsA("Configuration") then
+				rec(child, depth + 1)
 			end
 		end
 	end
-	if #marks == 0 then
-		return nil, #lines
-	end
+	rec(root, 0)
 
-	local ranges = {}
-	for _, m in ipairs(marks) do
-		local a = math.max(1, m - pad)
-		local b = math.min(#lines, m + pad)
-		local last = ranges[#ranges]
-		if last and a <= last[2] + 1 then
-			if b > last[2] then last[2] = b end
-		else
-			ranges[#ranges + 1] = { a, b }
+	out[#out + 1] = ""
+	out[#out + 1] = "===== tags in workspace ====="
+	for _, tag in ipairs({ "CustomerJobCar", "PartDeliveryBox", "PartDeliveryLaunch" }) do
+		local list = CollectionService:GetTagged(tag)
+		out[#out + 1] = ("%s: %d"):format(tag, #list)
+		for i = 1, math.min(#list, 5) do
+			out[#out + 1] = "   " .. list[i]:GetFullName()
 		end
 	end
 
-	local out = {}
-	local total = 0
-	for _, r in ipairs(ranges) do
-		out[#out + 1] = ("---- lines %d-%d ----"):format(r[1], r[2])
-		for i = r[1], r[2] do
-			local text = ("%4d| %s"):format(i, lines[i])
-			total = total + #text + 1
-			out[#out + 1] = text
-		end
-		out[#out + 1] = ""
-	end
-
-	return table.concat(out, "\n"), #lines
+	return table.concat(out, "\n")
 end
 
--- palette
+local function dumpValue(v, depth, indent, out, budget)
+	if budget.n <= 0 then return end
+	local t = typeof(v)
+	if t == "table" then
+		local keys = {}
+		local ok = pcall(function()
+			for k in pairs(v) do keys[#keys + 1] = k end
+		end)
+		if not ok then
+			out[#out + 1] = indent .. "{unreadable}"
+			return
+		end
+		table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+		if depth <= 0 then
+			out[#out + 1] = indent .. ("{… %d keys}"):format(#keys)
+			return
+		end
+		local shown = 0
+		for _, k in ipairs(keys) do
+			if budget.n <= 0 then return end
+			if shown >= 10 then
+				out[#out + 1] = indent .. ("… %d more"):format(#keys - shown)
+				return
+			end
+			shown += 1
+			budget.n -= 1
+			local vv = v[k]
+			if typeof(vv) == "table" then
+				out[#out + 1] = indent .. tostring(k) .. " ="
+				dumpValue(vv, depth - 1, indent .. "    ", out, budget)
+			else
+				out[#out + 1] = indent .. tostring(k) .. " = " .. tostring(vv)
+			end
+		end
+	else
+		budget.n -= 1
+		out[#out + 1] = indent .. tostring(v)
+	end
+end
+
+local function dataText()
+	local out = {}
+	local modules = player:FindFirstChild("PlayerScripts")
+		and player.PlayerScripts:FindFirstChild("Modules")
+	local ClientData = modules and modules:FindFirstChild("ClientData")
+	if not ClientData then return "ClientData not found" end
+	local ok, mod = pcall(require, ClientData)
+	if not ok then return "require failed: " .. tostring(mod) end
+	local ok2, data = pcall(mod.Get, true)
+	if not ok2 or typeof(data) ~= "table" then return "Get failed" end
+
+	local budget = { n = 400 }
+
+	out[#out + 1] = "===== Inventory ====="
+	dumpValue(data.Inventory, 3, "  ", out, budget)
+	out[#out + 1] = ""
+	out[#out + 1] = "===== PendingDeliveries ====="
+	dumpValue(data.PendingDeliveries, 4, "  ", out, budget)
+	out[#out + 1] = ""
+	out[#out + 1] = "===== CustomerJobs ====="
+	dumpValue(data.CustomerJobs, 4, "  ", out, budget)
+
+	return table.concat(out, "\n")
+end
+
+local TARGETS = {
+	{ name = "1 Remotes", kind = "fn", fn = remotesText },
+	{ name = "2 Data", kind = "fn", fn = dataText },
+	{ name = "3 PD 380-560", kind = "lines", base = "PS", path = { "Scripts", "Game", "PartDelivery Client" }, from = 380, to = 560 },
+	{ name = "4 RC 1-160", kind = "lines", base = "PS", path = { "Scripts", "Game", "Repair Client" }, from = 1, to = 160 },
+	{ name = "5 DetachedPart", kind = "module", base = "RS", path = { "Shared", "DetachedPart" } },
+	{ name = "6 ShopMachines", kind = "module", base = "RS", path = { "Shared", "ShopMachines" } },
+}
+
 local C = {
 	bg = Color3.fromRGB(20, 20, 25),
 	header = Color3.fromRGB(34, 34, 40),
@@ -133,10 +201,8 @@ local C = {
 	line = Color3.fromRGB(66, 66, 78),
 }
 
-local W, H = 760, 540
-
 local gui = Instance.new("ScreenGui")
-gui.Name = "JobSnippetGui"
+gui.Name = "GrabGui"
 gui.ResetOnSpawn = false
 
 local win = Instance.new("Frame")
@@ -146,7 +212,6 @@ win.BackgroundColor3 = C.bg
 win.BorderSizePixel = 0
 win.Active = true
 win.Parent = gui
-
 Instance.new("UICorner", win).CornerRadius = UDim.new(0, 12)
 local stroke = Instance.new("UIStroke", win)
 stroke.Color = C.line
@@ -160,7 +225,6 @@ head.BorderSizePixel = 0
 head.Active = true
 head.Parent = win
 Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
-
 local headCover = Instance.new("Frame")
 headCover.Position = UDim2.new(0, 0, 1, -12)
 headCover.Size = UDim2.new(1, 0, 0, 12)
@@ -169,9 +233,9 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "Job Snippets"
+title.Text = "Grabber"
 title.Position = UDim2.fromOffset(12, 0)
-title.Size = UDim2.fromOffset(120, 30)
+title.Size = UDim2.fromOffset(100, 30)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 13
@@ -181,8 +245,8 @@ title.Parent = head
 
 local status = Instance.new("TextLabel")
 status.Text = "idle"
-status.Position = UDim2.fromOffset(120, 0)
-status.Size = UDim2.new(1, -240, 1, 0)
+status.Position = UDim2.fromOffset(110, 0)
+status.Size = UDim2.new(1, -230, 1, 0)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Gotham
 status.TextSize = 10
@@ -210,7 +274,7 @@ local function makeButton(text, x, y, w, color)
 end
 
 local copyBtn = makeButton("Copy", 10, 36, 80, C.accent)
-local reloadBtn = makeButton("Rebuild", 94, 36, 80)
+local reloadBtn = makeButton("Refresh", 94, 36, 80)
 local stopBtn = makeButton("TERMINATE", W - 110, 36, 100, Color3.fromRGB(120, 40, 40))
 
 local listFrame = Instance.new("ScrollingFrame")
@@ -222,13 +286,11 @@ listFrame.ScrollBarThickness = 4
 listFrame.CanvasSize = UDim2.new()
 listFrame.Parent = win
 Instance.new("UICorner", listFrame).CornerRadius = UDim.new(0, 8)
-
 local lpad = Instance.new("UIPadding", listFrame)
 lpad.PaddingTop = UDim.new(0, 6)
 lpad.PaddingBottom = UDim.new(0, 6)
 lpad.PaddingLeft = UDim.new(0, 6)
 lpad.PaddingRight = UDim.new(0, 6)
-
 local llayout = Instance.new("UIListLayout", listFrame)
 llayout.Padding = UDim.new(0, 3)
 llayout.SortOrder = Enum.SortOrder.LayoutOrder
@@ -245,7 +307,6 @@ viewerFrame.ScrollBarThickness = 4
 viewerFrame.CanvasSize = UDim2.new()
 viewerFrame.Parent = win
 Instance.new("UICorner", viewerFrame).CornerRadius = UDim.new(0, 8)
-
 local vpad = Instance.new("UIPadding", viewerFrame)
 vpad.PaddingTop = UDim.new(0, 6)
 vpad.PaddingBottom = UDim.new(0, 6)
@@ -262,9 +323,8 @@ viewer.TextXAlignment = Enum.TextXAlignment.Left
 viewer.TextYAlignment = Enum.TextYAlignment.Top
 viewer.TextWrapped = true
 viewer.TextColor3 = C.text
-viewer.Text = "building…"
+viewer.Text = "pick a target"
 viewer.Parent = viewerFrame
-
 viewer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 	viewerFrame.CanvasSize = UDim2.new(0, 0, 0, viewer.AbsoluteSize.Y + 14)
 end)
@@ -277,7 +337,6 @@ for i = 1, MAX_PARTS do
 	partButtons[i] = b
 end
 
--- state
 local running = true
 local results = {}
 local chunks = {}
@@ -288,7 +347,7 @@ local function setStatus(text, color)
 	if not running then return end
 	status.Text = tostring(text):sub(1, 110)
 	status.TextColor3 = color or C.muted
-	print("[Snip] " .. tostring(text))
+	print("[Grab] " .. tostring(text))
 end
 
 local function tryClipboard(text)
@@ -362,23 +421,24 @@ end
 local function buildAll()
 	results = {}
 	for index, t in ipairs(TARGETS) do
-		local inst = resolvePath(t.path)
-		if not inst then
-			results[index] = { name = t.name, err = "path not found" }
-		else
-			local src = readSource(inst)
-			if not src then
-				results[index] = { name = t.name, err = "decompile failed" }
-			else
-				local body, lineCount = extract(src, t.keys, t.pad)
-				if not body then
-					results[index] = { name = t.name, err = "no keyword hits (" .. lineCount .. " lines)" }
-				else
-					local header = ("===== %s =====\npath: %s\nlines: %d\n\n")
-						:format(t.name, table.concat(t.path, "."), lineCount)
-					results[index] = { name = t.name, text = header .. body }
-				end
+		local ok, text = pcall(function()
+			if t.kind == "fn" then
+				return t.fn()
+			elseif t.kind == "lines" then
+				local inst = t.base == "PS" and resolvePS(t.path) or resolveRS(t.path)
+				if not inst then return "path not found" end
+				return grabLines(inst, t.from, t.to)
+			elseif t.kind == "module" then
+				local inst = t.base == "PS" and resolvePS(t.path) or resolveRS(t.path)
+				if not inst then return "path not found" end
+				return readSource(inst) or "decompile failed"
 			end
+			return "?"
+		end)
+		if ok then
+			results[index] = { name = t.name, text = tostring(text) }
+		else
+			results[index] = { name = t.name, err = tostring(text) }
 		end
 	end
 
@@ -459,12 +519,11 @@ end
 stopBtn.MouseButton1Click:Connect(function()
 	if not running then return end
 	running = false
-	print("[Snip] terminated")
+	print("[Grab] terminated")
 	pcall(function() gui.Parent = nil end)
 	gui:Destroy()
 end)
 
--- drag
 local dragging, dragStart, startPos, dragConn
 head.InputBegan:Connect(function(input)
 	if not running then return end
@@ -492,8 +551,8 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- boot
 buildAll()
-setStatus("ready · pick a target")
+setStatus("ready")
+
 gui.Parent = playerGui
-print("[Snip] ready")
+print("[Grab] ready")
