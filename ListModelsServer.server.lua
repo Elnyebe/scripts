@@ -847,4 +847,457 @@ stroke.Transparency = 0.3
 local head = Instance.new("Frame")
 head.Size = UDim2.new(1, 0, 0, 32)
 head.BackgroundColor3 = C.header
-head.B
+head.BorderSizePixel = 0
+head.Active = true
+head.Parent = win
+Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
+local headCover = Instance.new("Frame")
+headCover.Position = UDim2.new(0, 0, 1, -12)
+headCover.Size = UDim2.new(1, 0, 0, 12)
+headCover.BackgroundColor3 = C.header
+headCover.BorderSizePixel = 0
+headCover.Parent = head
+
+local title = Instance.new("TextLabel")
+title.Text = "JOB LOOP"
+title.Position = UDim2.fromOffset(14, 0)
+title.Size = UDim2.fromOffset(110, 32)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextColor3 = C.text
+title.Parent = head
+
+local status = Instance.new("TextLabel")
+status.Text = "starting"
+status.Position = UDim2.fromOffset(126, 0)
+status.Size = UDim2.new(1, -310, 1, 0)
+status.BackgroundTransparency = 1
+status.Font = Enum.Font.Gotham
+status.TextSize = 10
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.TextTruncate = Enum.TextTruncate.AtEnd
+status.TextColor3 = C.muted
+status.Parent = head
+
+local function setStatus(t, color)
+	status.Text = tostring(t):sub(1, 140)
+	status.TextColor3 = color or C.muted
+end
+
+local function button(text, parent, x, y, w, h, color)
+	local b = Instance.new("TextButton")
+	b.Text = text
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h or 26)
+	b.BackgroundColor3 = color or C.surface
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = false
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 10
+	b.TextColor3 = C.text
+	b.TextWrapped = true
+	b.Parent = parent
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	return b
+end
+
+local autoBtn = button("AUTO ON", head, W - 106, 5, 62, 22, Color3.fromRGB(50, 110, 70))
+local stopBtn = button("X", head, W - 40, 5, 26, 22, Color3.fromRGB(120, 40, 40))
+
+local sidebar = Instance.new("Frame")
+sidebar.Position = UDim2.fromOffset(10, 40)
+sidebar.Size = UDim2.fromOffset(SIDEBAR, H - 50)
+sidebar.BackgroundColor3 = C.panel
+sidebar.BorderSizePixel = 0
+sidebar.Parent = win
+Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
+
+local content = Instance.new("Frame")
+content.Position = UDim2.fromOffset(10 + SIDEBAR + 8, 40)
+content.Size = UDim2.fromOffset(W - SIDEBAR - 28, H - 50)
+content.BackgroundColor3 = C.panel
+content.BorderSizePixel = 0
+content.Parent = win
+Instance.new("UICorner", content).CornerRadius = UDim.new(0, 8)
+
+local tabNames = { "JOB", "BAY", "TRAVEL", "LOG" }
+local tabs, tabButtons = {}, {}
+for i, name in ipairs(tabNames) do
+	local t = Instance.new("Frame")
+	t.Size = UDim2.fromScale(1, 1)
+	t.BackgroundTransparency = 1
+	t.Visible = (i == 1)
+	t.Parent = content
+	tabs[name] = t
+	local b = button(name, sidebar, 8, 8 + (i - 1) * 32, SIDEBAR - 16, 26, i == 1 and C.accent or C.surface)
+	tabButtons[name] = b
+	b.MouseButton1Click:Connect(function()
+		for k, tab in pairs(tabs) do
+			tab.Visible = (k == name)
+			tabButtons[k].BackgroundColor3 = (k == name) and C.accent or C.surface
+		end
+	end)
+end
+
+local function label(parent, text, x, y, w, h, color, size)
+	local l = Instance.new("TextLabel")
+	l.Text = text
+	l.Position = UDim2.fromOffset(x, y)
+	l.Size = UDim2.fromOffset(w, h or 18)
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.Code
+	l.TextSize = size or 10
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.TextYAlignment = Enum.TextYAlignment.Top
+	l.TextWrapped = true
+	l.TextColor3 = color or C.text
+	l.Parent = parent
+	return l
+end
+
+local CW = W - SIDEBAR - 50
+
+-- JOB
+local jobTab = tabs["JOB"]
+local offersFrame = Instance.new("ScrollingFrame")
+offersFrame.Position = UDim2.fromOffset(10, 10)
+offersFrame.Size = UDim2.new(1, -20, 0, 150)
+offersFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+offersFrame.BorderSizePixel = 0
+offersFrame.ScrollBarThickness = 4
+offersFrame.CanvasSize = UDim2.new()
+offersFrame.Parent = jobTab
+Instance.new("UICorner", offersFrame).CornerRadius = UDim.new(0, 8)
+local offersLayout = Instance.new("UIListLayout", offersFrame)
+offersLayout.Padding = UDim.new(0, 3)
+offersLayout.SortOrder = Enum.SortOrder.LayoutOrder
+offersLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	offersFrame.CanvasSize = UDim2.new(0, 0, 0, offersLayout.AbsoluteContentSize.Y + 10)
+end)
+
+label(jobTab, "ACTIVE", 12, 166, 60, 14, C.muted, 9)
+local activeLabel = label(jobTab, "…", 12, 182, CW, 110, C.text)
+label(jobTab, "TASKS", 12, 296, 60, 14, C.muted, 9)
+local taskLabel = label(jobTab, "", 12, 312, CW, 120, C.muted)
+
+-- BAY
+local bayTab = tabs["BAY"]
+label(bayTab, "ENGINE BAY", 12, 10, 120, 14, C.muted, 9)
+local bayList = label(bayTab, "…", 12, 28, CW, 240, C.text)
+local bayTools = label(bayTab, "", 12, 272, CW, 40, C.muted)
+
+local function manualTeardown(job)
+	local car = findJobCar(field(job, "Id", nil))
+	if not car then log("no car"); return end
+	state.action = "manual teardown"
+	for _ = 1, 12 do
+		local empty, prog = teardownPass(car)
+		if empty or prog == 0 then break end
+	end
+	log("manual teardown done")
+end
+
+local function manualAssemble(job)
+	local car = findJobCar(field(job, "Id", nil))
+	if not car then log("no car"); return end
+	state.action = "manual assemble"
+	for _ = 1, 12 do
+		local none, prog = assemblePass(car)
+		if none or prog == 0 then break end
+	end
+	log("manual assemble done")
+end
+
+local function manualRepair(job)
+	local car = findJobCar(field(job, "Id", nil))
+	if not car then log("no car"); return end
+	state.action = "manual repair"
+	for _ = 1, 8 do
+		local worked = repairRound(car, job)
+		if not worked then break end
+	end
+	log("manual repair done")
+end
+
+button("Scan", bayTab, 12, 320, 80, 26, C.accent).MouseButton1Click:Connect(function()
+	state.action = "scan"
+end)
+button("Disassemble", bayTab, 98, 320, 110, 26, Color3.fromRGB(90, 80, 50)).MouseButton1Click:Connect(function()
+	local job = getActiveJob(getCJ() or {})
+	if job then task.spawn(manualTeardown, job) end
+end)
+button("Repair", bayTab, 214, 320, 90, 26, Color3.fromRGB(50, 90, 130)).MouseButton1Click:Connect(function()
+	local job = getActiveJob(getCJ() or {})
+	if job then task.spawn(manualRepair, job) end
+end)
+button("Assemble", bayTab, 310, 320, 100, 26, Color3.fromRGB(50, 110, 70)).MouseButton1Click:Connect(function()
+	local job = getActiveJob(getCJ() or {})
+	if job then task.spawn(manualAssemble, job) end
+end)
+
+-- TRAVEL
+local travelTab = tabs["TRAVEL"]
+local travelLog = label(travelTab, "TravelToLocation(name)", 12, 186, CW, 40, C.muted)
+local placeList = { "YourGarage", "PartsStore", "PerformanceShop", "PaintShop",
+	"WheelStore", "Auctions", "Dealership", "Junkyard", "DragStrip", "HighBuyer" }
+for i, name in ipairs(placeList) do
+	local col = (i - 1) % 3
+	local row = math.floor((i - 1) / 3)
+	local b = button(name, travelTab, 12 + col * 176, 12 + row * 34, 164, 28, C.surface)
+	b.MouseButton1Click:Connect(function()
+		local ok, res = call("TravelToLocation", name)
+		travelLog.Text = ("%s → %s %s"):format(name, tostring(ok), tostring(res))
+	end)
+end
+local travelBox = Instance.new("TextBox")
+travelBox.Position = UDim2.fromOffset(12, 150)
+travelBox.Size = UDim2.fromOffset(300, 28)
+travelBox.BackgroundColor3 = C.surface
+travelBox.BorderSizePixel = 0
+travelBox.Font = Enum.Font.Code
+travelBox.TextSize = 11
+travelBox.TextColor3 = C.text
+travelBox.PlaceholderText = "custom location name"
+travelBox.Text = ""
+travelBox.Parent = travelTab
+Instance.new("UICorner", travelBox).CornerRadius = UDim.new(0, 6)
+button("Go", travelTab, 320, 150, 60, 28, C.accent).MouseButton1Click:Connect(function()
+	local name = travelBox.Text
+	if name == "" then return end
+	local ok, res = call("TravelToLocation", name)
+	travelLog.Text = ("%s → %s %s"):format(name, tostring(ok), tostring(res))
+end)
+
+-- LOG
+local logTab = tabs["LOG"]
+local logFrame = Instance.new("ScrollingFrame")
+logFrame.Position = UDim2.fromOffset(10, 10)
+logFrame.Size = UDim2.new(1, -20, 1, -92)
+logFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+logFrame.BorderSizePixel = 0
+logFrame.ScrollBarThickness = 4
+logFrame.CanvasSize = UDim2.new()
+logFrame.Parent = logTab
+Instance.new("UICorner", logFrame).CornerRadius = UDim.new(0, 8)
+
+local logLabel = Instance.new("TextLabel")
+logLabel.Position = UDim2.fromOffset(8, 6)
+logLabel.Size = UDim2.new(1, -16, 0, 0)
+logLabel.AutomaticSize = Enum.AutomaticSize.Y
+logLabel.BackgroundTransparency = 1
+logLabel.Font = Enum.Font.Code
+logLabel.TextSize = 10
+logLabel.TextXAlignment = Enum.TextXAlignment.Left
+logLabel.TextYAlignment = Enum.TextYAlignment.Top
+logLabel.TextWrapped = true
+logLabel.TextColor3 = C.text
+logLabel.Parent = logFrame
+
+local function refreshLog()
+	logLabel.Text = #logLines == 0 and "(empty)" or table.concat(logLines, "\n")
+	logFrame.CanvasSize = UDim2.new(0, 0, 0, math.max(logLabel.TextBounds.Y + 20, 20))
+end
+
+local chunks = {}
+local function clip(text)
+	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
+	if type(toclipboard) == "function" and pcall(toclipboard, text) then return true end
+	return false
+end
+
+local copyAll = button("Copy log", logTab, 10, H - 74, 100, 26, C.accent)
+copyAll.MouseButton1Click:Connect(function()
+	local done = clip(table.concat(logLines, "\n"))
+	copyAll.Text = done and "Copied" or "Blocked"
+	task.delay(1.4, function() if copyAll.Parent then copyAll.Text = "Copy log" end end)
+end)
+for i = 1, 4 do
+	local b = button("P" .. i, logTab, 116 + (i - 1) * 60, H - 74, 54, 26, C.surface)
+	b.MouseButton1Click:Connect(function()
+		local text = table.concat(logLines, "\n")
+		local n = math.clamp(math.ceil(#text / 3000), 1, 4)
+		local per = math.ceil(#text / n)
+		local chunk = text:sub((i - 1) * per + 1, i * per)
+		if chunk ~= "" and clip(("===== PART %d/%d =====\n"):format(i, n) .. chunk) then
+			b.Text = "P" .. i .. " ✓"
+		else
+			b.Text = "P" .. i .. " ✗"
+		end
+		task.delay(1.2, function() if b.Parent then b.Text = "P" .. i end end)
+	end)
+end
+-- ================= render =================
+local lastOffersSig = ""
+local function offersSig(offers)
+	local t = {}
+	for _, o in ipairs(offers) do
+		t[#t + 1] = tostring(field(o, "Id", "")) .. ":" .. tostring(field(o, "Payment", 0))
+	end
+	return table.concat(t, ",")
+end
+
+local function render()
+	local cj = getCJ()
+	if not cj then setStatus("no CustomerJobs", C.bad); return end
+
+	local job = getActiveJob(cj)
+	local offers = getOffers(cj)
+
+	local sig = offersSig(offers)
+	if sig ~= lastOffersSig then
+		lastOffersSig = sig
+		for _, ch in ipairs(offersFrame:GetChildren()) do
+			if ch:IsA("Frame") then ch:Destroy() end
+		end
+		table.sort(offers, function(a, b)
+			return (tonumber(field(a, "Payment", 0)) or 0) > (tonumber(field(b, "Payment", 0)) or 0)
+		end)
+		for i, off in ipairs(offers) do
+			local row = Instance.new("Frame")
+			row.LayoutOrder = i
+			row.Size = UDim2.new(1, -8, 0, 26)
+			row.BackgroundColor3 = C.surface
+			row.BorderSizePixel = 0
+			row.Parent = offersFrame
+			Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+			label(row, ("%s   $%s"):format(vehicleName(off), tostring(field(off, "Payment", "?"))), 8, 4, 220, 18, C.text, 11)
+			local b = button("Accept", row, 240, 2, 66, 22, C.accent)
+			b.MouseButton1Click:Connect(function()
+				if state.busy then return end
+				state.busy = true
+				task.spawn(function() acceptOffer(off); state.busy = false end)
+			end)
+		end
+	end
+
+	local lines = {}
+	if job then
+		lines[#lines + 1] = ("%s  ·  %s"):format(vehicleName(job), tostring(field(job, "CustomerName", "")))
+		lines[#lines + 1] = ("payment  $%s"):format(tostring(field(job, "Payment", "?")))
+		local miss = missingParts(job)
+		lines[#lines + 1] = ("missing  %s"):format(#miss > 0 and table.concat(miss, ", ") or "none")
+		lines[#lines + 1] = ("phase    %s"):format(pipe.phase)
+	else
+		lines[#lines + 1] = "no active job"
+		lines[#lines + 1] = ("next offer  %s"):format(shortest((field(cj, "NextOfferAt", 0) or 0) - os.time()))
+		lines[#lines + 1] = ("completed   %s"):format(tostring(field(cj, "CompletedCount", 0)))
+		lines[#lines + 1] = ("offers      %d"):format(#offers)
+	end
+	activeLabel.Text = table.concat(lines, "\n")
+
+	local tl = {}
+	if job then
+		for _, t in ipairs(getTasks(job)) do
+			tl[#tl + 1] = ("%s %-24s %s"):format(
+				field(t, "IsComplete", false) and "✓" or "·",
+				tostring(field(t, "Type", "?")),
+				tostring(normCat(field(t, "Target", nil)) or ""))
+		end
+	end
+	taskLabel.Text = #tl > 0 and table.concat(tl, "\n") or ""
+
+	local car = job and findJobCar(field(job, "Id", nil)) or nil
+	local bl = {}
+	if car then
+		for _, p in ipairs(engineParts(car)) do
+			local need = "ok"
+			if isScrapped(p.cat, p.dmg) then need = "REPLACE"
+			elseif p.cat == "Battery" then need = p.dmg < 100 and "charge" or "ok"
+			else
+				local bits = {}
+				if p.rust > 0 then bits[#bits + 1] = "clean" end
+				if (100 - p.dmg - p.rust) > 0 then bits[#bits + 1] = "polish" end
+				if #bits > 0 then need = table.concat(bits, "+") end
+			end
+			bl[#bl + 1] = ("%-16s dmg %3d rust %3d  %s"):format(p.cat, p.dmg, p.rust, need)
+		end
+	else
+		bl[#bl + 1] = "no job car"
+	end
+	bayList.Text = #bl > 0 and table.concat(bl, "\n") or "bay empty"
+
+	local mt = {}
+	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+		local m = machineForFactor(f)
+		mt[#mt + 1] = ("%s→%s"):format(f, m and m.Name or "missing")
+	end
+	bayTools.Text = table.concat(mt, "   ")
+
+	refreshLog()
+	setStatus((state.auto and "AUTO · " or "MANUAL · ") .. state.action, state.auto and C.ok or C.muted)
+end
+
+-- ================= wiring =================
+autoBtn.MouseButton1Click:Connect(function()
+	state.auto = not state.auto
+	autoBtn.Text = state.auto and "AUTO ON" or "AUTO OFF"
+	autoBtn.BackgroundColor3 = state.auto and Color3.fromRGB(50, 110, 70) or C.surface
+end)
+
+stopBtn.MouseButton1Click:Connect(function()
+	pcall(function() gui.Parent = nil end)
+	gui:Destroy()
+end)
+
+local dragging, dragStart, startPos, dragConn
+head.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1
+		and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	dragging = true
+	dragStart = input.Position
+	startPos = win.Position
+	if dragConn then dragConn:Disconnect() end
+	dragConn = UIS.InputChanged:Connect(function(move)
+		if not dragging then return end
+		if move.UserInputType ~= Enum.UserInputType.MouseMovement
+			and move.UserInputType ~= Enum.UserInputType.Touch then return end
+		local d = move.Position - dragStart
+		win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+			startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end)
+end)
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+-- ================= boot =================
+do
+	local cj = getCJ()
+	if cj then
+		log("data ok · completed " .. tostring(field(cj, "CompletedCount", "?")))
+		local job = getActiveJob(cj)
+		log(job and ("job " .. vehicleName(job) .. " · tasks " .. #getTasks(job)) or "no active job yet")
+	else
+		log("CustomerJobs not reachable")
+	end
+	local m = {}
+	local anyMissing = false
+	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+		local mm = machineForFactor(f)
+		m[#m + 1] = ("%s=%s"):format(f, mm and mm.Name or "?")
+		if not mm then anyMissing = true end
+	end
+	log("machines: " .. table.concat(m, ", "))
+	if anyMissing then log("a machine is missing — visit the shop so models stream in") end
+end
+
+task.spawn(function()
+	while not gui.Parent do task.wait(0.1) end
+	while gui.Parent do
+		if state.auto and not state.busy then
+			state.busy = true
+			local ok, err = pcall(autoStep)
+			if not ok then log("auto error: " .. tostring(err)) end
+			state.busy = false
+		end
+		pcall(render)
+		task.wait(1.0)
+	end
+end)
+
+gui.Parent = playerGui
