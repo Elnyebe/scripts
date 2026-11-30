@@ -1,5 +1,5 @@
--- Panel install probe v1
-print("[PanelProbe] loading v1")
+-- Panel install probe v2 · waits/accepts job
+print("[PanelProbe] loading v2")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -35,6 +35,7 @@ local gui
 local logLines, LOG_MAX = {}, 300
 local missCache = { id = nil, at = 0, list = nil }
 local dataCache = { at = 0, data = nil }
+local accepted = {}
 local invalidateData = function() dataCache.at = 0; dataCache.data = nil end
 
 local function log(msg)
@@ -95,14 +96,50 @@ local function rawData()
 	return d
 end
 
-local function getActiveJob()
+local function customerJobs()
 	local d = rawData()
 	local cj = d and field(d, "CustomerJobs", nil)
-	if type(cj) ~= "table" then return nil end
+	return type(cj) == "table" and cj or nil
+end
+
+local function getActiveJob()
+	local cj = customerJobs()
+	if not cj then return nil end
 	for _, j in ipairs(arrItems(field(cj, "ActiveJobs", nil), 8)) do
 		if type(j) == "table" and field(j, "Id", nil) ~= nil then return j end
 	end
 	return nil
+end
+
+local function getOffers()
+	local cj = customerJobs()
+	if not cj then return {} end
+	local out = {}
+	for _, o in ipairs(arrItems(field(cj, "Offers", nil), 32)) do
+		if type(o) == "table" and field(o, "Id", nil) ~= nil then out[#out + 1] = o end
+	end
+	return out
+end
+
+local function acceptOne()
+	local offers = getOffers()
+	if #offers == 0 then return false end
+	table.sort(offers, function(a, b)
+		return (tonumber(field(a, "Payment", 0)) or 0) > (tonumber(field(b, "Payment", 0)) or 0)
+	end)
+	for _, o in ipairs(offers) do
+		local id = field(o, "Id", nil)
+		local key = tostring(id)
+		if id ~= nil and not accepted[key] then
+			accepted[key] = true
+			local ok, r1, r2 = call("AcceptCustomerJob", id)
+			log(("accept %s $%s → %s %s"):format(tostring(id),
+				tostring(field(o, "Payment", "?")), tostring(ok), tostring(r2 or r1)))
+			task.wait(0.4)
+			return true
+		end
+	end
+	return false
 end
 
 local function missingParts(job)
@@ -200,7 +237,8 @@ local function candidatesFor(slot, stockId, job)
 		elseif type(safeGet(res, "RequiredParts")) == "table" then a = safeGet(res, "RequiredParts") end
 		for _, v in ipairs(arrItems(a, 64)) do
 			if type(v) == "table" then
-				local iid = field(v, "ItemId", nil) or field(v, "Id", nil) or field(v, "SKU", nil) or field(v, "Sku", nil)
+				local iid = field(v, "ItemId", nil) or field(v, "Id", nil)
+					or field(v, "SKU", nil) or field(v, "Sku", nil)
 				local cat = canon(field(v, "Category", nil)) or canon(field(v, "EngineCategory", nil))
 					or canon(field(v, "Name", nil)) or canon(field(v, "DisplayName", nil))
 				if cat == canon(slot) then addUnique(out, seen, iid) end
@@ -269,7 +307,7 @@ cover.BorderSizePixel = 0
 cover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "PANEL PROBE v1"
+title.Text = "PANEL PROBE v2"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(150, 32)
 title.BackgroundTransparency = 1
@@ -363,7 +401,8 @@ for i = 1, 2 do
 		local text = table.concat(logLines, "\n")
 		local per = math.ceil(#text / 2)
 		local chunk = text:sub((i - 1) * per + 1, i * per)
-		b.Text = (chunk ~= "" and clip(("===== PART %d/2 =====\n"):format(i) .. chunk)) and "P" .. i .. " ✓" or "P" .. i .. " ✗"
+		b.Text = (chunk ~= "" and clip(("===== PART %d/2 =====\n"):format(i) .. chunk))
+			and "P" .. i .. " ✓" or "P" .. i .. " ✗"
 		task.delay(1.2, function()
 			if b.Parent then b.Text = "P" .. i end
 		end)
@@ -402,9 +441,25 @@ task.spawn(function()
 		.. " assembly=" .. tostring(CarAssembly ~= nil)
 		.. " panels=" .. tostring(BodyPanelCmds ~= nil))
 
-	local job = getActiveJob()
+	local job
+	for step = 1, 480 do
+		job = getActiveJob()
+		if job then break end
+
+		if step % 8 == 1 then acceptOne() end
+
+		if step % 40 == 0 then
+			local cj = customerJobs()
+			log(("waiting job · offers %d · active %d · next %ds")
+				:format(#getOffers(),
+					#arrItems(cj and field(cj, "ActiveJobs", nil) or nil, 8),
+					math.max(0, math.floor((tonumber(field(cj, "NextOfferAt", 0)) or 0) - os.time()))))
+		end
+		task.wait(0.25)
+	end
+
 	if not job then
-		log("no active job")
+		log("timeout: no active job after 120s")
 		return
 	end
 
@@ -415,19 +470,19 @@ task.spawn(function()
 	local miss = missingParts(job)
 	log("missing " .. #miss .. ": " .. (#miss > 0 and table.concat(miss, ", ") or "none"))
 
-	local car = findJobCar(field(job, "Id", nil))
+	local car
+	for _ = 1, 120 do
+		car = findJobCar(field(job, "Id", nil))
+		if car then break end
+		task.wait(0.25)
+	end
 	if not car then
-		log("no job car")
+		log("no job car after waiting")
 		return
 	end
 	log("car " .. car.Name)
 
 	local stock = stockPanels(vehicleId)
-	local known = {}
-	for slot, id in pairs(stock) do
-		if typeof(slot) == "string" and typeof(id) == "string" then known[slot] = id end
-	end
-
 	local slots = {}
 	for _, m in ipairs(miss) do
 		if typeof(m) == "string" then
@@ -439,7 +494,11 @@ task.spawn(function()
 	if #slots == 0 then
 		log("no missing slot matches BodyPanelCmds.StockForVehicle")
 		local sample = {}
-		for slot, id in pairs(known) do sample[#sample + 1] = slot .. "=" .. tostring(id):sub(1, 20) end
+		for slot, id in pairs(stock) do
+			if typeof(slot) == "string" and typeof(id) == "string" then
+				sample[#sample + 1] = slot .. "=" .. id:sub(1, 20)
+			end
+		end
 		log("stock sample: " .. table.concat(sample, ", "))
 		return
 	end
@@ -458,7 +517,6 @@ task.spawn(function()
 	end
 
 	for i, s in ipairs(shapes) do
-		local beforeMounted = panelMounted(car, target.slot) ~= nil
 		missCache.at = 0
 		local beforeMiss = #missingParts(job)
 
@@ -466,13 +524,13 @@ task.spawn(function()
 		task.wait(0.2)
 
 		missCache.at = 0
-		local afterMounted = panelMounted(car, target.slot) ~= nil
+		local mounted = panelMounted(car, target.slot) ~= nil
 		local afterMiss = #missingParts(job)
-		local success = afterMounted or afterMiss < beforeMiss
+		local success = mounted or afterMiss < beforeMiss
 
 		log(("%02d %s → ok=%s r1=%s r2=%s mounted=%s miss %d→%d %s")
 			:format(i, s.name, tostring(ok), tostring(r1):sub(1, 100),
-				tostring(r2):sub(1, 100), tostring(afterMounted), beforeMiss, afterMiss,
+				tostring(r2):sub(1, 100), tostring(mounted), beforeMiss, afterMiss,
 				success and "SUCCESS" or ""))
 
 		if success then
