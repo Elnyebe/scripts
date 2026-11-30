@@ -1,5 +1,5 @@
--- Job Loop v8 · direct repair, no docking
-print("[JobLoop] loading v8")
+-- Job Loop v9 · fast 3-by-3 docking lanes
+print("[JobLoop] loading v9")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -381,7 +381,6 @@ local function machineForFactor(factor)
 	return nil
 end
 
--- clear anything pinned by the old docking version
 local function releaseMounts()
 	if not DetachedPart or type(DetachedPart.Unpin) ~= "function" then return end
 	local n = 0
@@ -543,7 +542,7 @@ local function engineParts(car)
 	return out
 end
 
--- ================= repair logic (direct, no machines) =================
+-- ================= repair: dock once, fire fast, refill slot =================
 local PRIO_PRESETS = {
 	{ "Rust", "Wear" },
 	{ "Wear", "Rust" },
@@ -554,11 +553,7 @@ local FACTOR_PRIORITY = PRIO_PRESETS[1]
 local function factorFor(e)
 	local dmg = tonumber(e.dmg) or 100
 	local rust = tonumber(e.rust) or 0
-	-- battery uses Damage as charge level; only Charge applies
-	if e.cat == "Battery" then
-		return dmg < 100 and "Charge" or nil
-	end
-	-- non-battery NEVER goes to the charger
+	if e.cat == "Battery" then return dmg < 100 and "Charge" or nil end
 	local needRust = rust > 0
 	local needWear = (100 - dmg - rust) > 0
 	for _, f in ipairs(FACTOR_PRIORITY) do
@@ -574,7 +569,33 @@ local function conditionDone(inst, factor)
 	if factor == "Charge" then return dmg >= 100 end
 	if factor == "Rust" then return rust <= 0 end
 	if factor == "Wear" then return (100 - dmg - rust) <= 0 end
-	return true -- already 100% / nothing to do
+	return true
+end
+
+local dockSig = setmetatable({}, { __mode = "k" })
+local function dockPart(inst, machine)
+	if dockSig[inst] == machine then return true end
+	local okp, pivot = pcall(ShopMachines.DockPivot, machine, inst)
+	if not okp or not pivot then
+		local ok2, p2 = pcall(function() return inst:GetPivot() end)
+		pivot = ok2 and p2 or nil
+	end
+	if pivot then pcall(function() inst:PivotTo(pivot) end) end
+	if pivot and DetachedPart and type(DetachedPart.Pin) == "function" then
+		pcall(DetachedPart.Pin, inst, pivot)
+	end
+	pcall(function() inst:SetAttribute("Repairing", true) end)
+	dockSig[inst] = machine
+	return true
+end
+
+local function undockPart(inst)
+	if not dockSig[inst] then return end
+	pcall(function() inst:SetAttribute("Repairing", false) end)
+	if DetachedPart and type(DetachedPart.Unpin) == "function" then
+		pcall(DetachedPart.Unpin, inst)
+	end
+	dockSig[inst] = nil
 end
 
 local repairSig = setmetatable({}, { __mode = "k" })
@@ -584,7 +605,7 @@ local function condSig(inst)
 	return tostring(inst:GetAttribute("Damage")) .. ":" .. tostring(inst:GetAttribute("Rust"))
 end
 
-local function repairWorkers(live)
+local function repairLanes(live)
 	local queues = { Rust = {}, Wear = {}, Charge = {} }
 	for _, e in ipairs(live) do
 		if not isScrapped(e.cat, e.dmg) and not skipRepair[e.inst] then
@@ -599,46 +620,56 @@ local function repairWorkers(live)
 	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
 		summary[#summary + 1] = ("%s=%d"):format(f, #queues[f])
 	end
-	log("repair lanes " .. table.concat(summary, " "))
+	log("dock lanes " .. table.concat(summary, " "))
 
-	local active, spawned = 0, 0
+	local active, spawned, doneCount = 0, 0, 0
 	for _, factor in ipairs({ "Rust", "Wear", "Charge" }) do
 		local list = queues[factor]
 		if #list > 0 then
-			local cursor = 0
-			local function take()
-				cursor = cursor + 1
-				return list[cursor]
-			end
-			local lanes = math.min(LANES[factor] or 1, #list)
-			for _ = 1, lanes do
-				active = active + 1
-				spawned = spawned + 1
-				task.spawn(function()
-					while gui.Parent do
-						local e = take()
-						if not e then break end
-						if not conditionDone(e.inst, factor) then
-							local t0, last = os.clock(), 0
-							while gui.Parent and not conditionDone(e.inst, factor)
-								and os.clock() - t0 < PART_TIMEOUT do
-								if os.clock() - last > FIRE_EVERY then
-									fire("RepairPart", e.inst, factor, nil)
-									last = os.clock()
+			local machine = machineForFactor(factor)
+			if not machine then
+				log("no machine for " .. factor)
+			else
+				local cursor = 0
+				local function take()
+					cursor = cursor + 1
+					return list[cursor]
+				end
+				local lanes = math.min(LANES[factor] or 1, #list)
+				for w = 1, lanes do
+					active = active + 1
+					spawned = spawned + 1
+					task.spawn(function()
+						while gui.Parent do
+							local e = take()
+							if not e then break end
+							if not conditionDone(e.inst, factor) then
+								if dockPart(e.inst, machine) then
+									local t0, last = os.clock(), 0
+									while gui.Parent and not conditionDone(e.inst, factor)
+										and os.clock() - t0 < PART_TIMEOUT do
+										if os.clock() - last > FIRE_EVERY then
+											fire("RepairPart", e.inst, factor, nil)
+											last = os.clock()
+										end
+										task.wait(0.12)
+									end
+									undockPart(e.inst)
+									doneCount = doneCount + 1
 								end
-								task.wait(0.12)
 							end
 						end
-					end
-					active = active - 1
-				end)
+						active = active - 1
+					end)
+				end
+				log(("docked %d x %s on %s (lanes %d)"):format(#list, factor, machine.Name, lanes))
 			end
 		end
 	end
 
 	local t0 = os.clock()
 	while active > 0 and os.clock() - t0 < (PART_TIMEOUT + 6) do task.wait(0.1) end
-	return spawned
+	return spawned, doneCount
 end
 
 -- ================= detach / install =================
@@ -999,10 +1030,12 @@ local function repairRound(car, job)
 	end
 	supplyAsync(job, needs)
 
-	local spawned = repairWorkers(live)
+	local spawned, finished = repairLanes(live)
+	local unchanged = 0
 	for _, e in ipairs(live) do
 		local sig = condSig(e.inst)
 		if repairSig[e.inst] == sig and not conditionDone(e.inst, factorFor(e) or "") then
+			unchanged = unchanged + 1
 			repairTries[e.inst] = (repairTries[e.inst] or 0) + 1
 			if repairTries[e.inst] >= 2 then
 				skipRepair[e.inst] = true
@@ -1012,6 +1045,9 @@ local function repairRound(car, job)
 			repairSig[e.inst] = sig
 			repairTries[e.inst] = 0
 		end
+	end
+	if spawned > 0 then
+		log(("repair round: %d docked, %d finished, %d unchanged"):format(spawned, finished, unchanged))
 	end
 
 	return #needs > 0 or spawned > 0
@@ -1179,7 +1215,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB LOOP v8"
+title.Text = "JOB LOOP v9"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(110, 32)
 title.BackgroundTransparency = 1
@@ -1612,8 +1648,12 @@ do
 	else
 		log("CustomerJobs not reachable")
 	end
-	log("lanes: rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
+	log("dock lanes: rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
 	log("repair priority: " .. table.concat(FACTOR_PRIORITY, " → "))
+	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+		local m = machineForFactor(f)
+		log(f .. " machine: " .. (m and m.Name or "missing"))
+	end
 end
 
 task.spawn(function()
