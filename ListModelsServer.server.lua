@@ -97,6 +97,7 @@ window.Position = UDim2.fromScale(0.5, 0.5)
 window.Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT)
 window.BackgroundColor3 = COLORS.windowBottom
 window.BorderSizePixel = 0
+window.Active = true
 window.Parent = gui
 
 local windowCorner = Instance.new("UICorner")
@@ -392,6 +393,14 @@ local function setInteractionsStatus(text, color)
 	interactionsStatus.TextColor3 = color or COLORS.muted
 end
 
+local function stopPicking()
+	picking = false
+	lastHoverText = nil
+	hoverHighlight.Enabled = false
+	hoverHighlight.Adornee = nil
+	updatePickButton()
+end
+
 local function minimizeWindow()
 	window.Visible = false
 	restoreButton.Visible = true
@@ -576,7 +585,10 @@ local function addPicked(model)
 	table.insert(picked, model)
 	selectedIndex = #picked
 	refreshPicked()
-	setPickedStatus("Added: " .. displayName(model) .. " — keep clicking or turn Pick off.", COLORS.text)
+
+	-- One-shot: turn picking off after a successful add.
+	stopPicking()
+	setPickedStatus("Added: " .. displayName(model) .. " — press Pick to add another.", COLORS.text)
 end
 
 local function teleportTo(instance)
@@ -810,7 +822,7 @@ local function setTab(tab)
 	end
 end
 
--- Window hover tracking (so clicks on the panel don't add models)
+-- Window hover tracking (backup to window.Active)
 window.MouseEnter:Connect(function()
 	mouseOverWindow = true
 end)
@@ -973,16 +985,14 @@ end)
 
 -- Events
 pickButton.MouseButton1Click:Connect(function()
-	picking = not picking
-	updatePickButton()
-	lastHoverText = nil
-
 	if picking then
-		setPickedStatus("Aim at a model and click to add it.")
-	else
-		hoverHighlight.Enabled = false
-		hoverHighlight.Adornee = nil
+		stopPicking()
 		setPickedStatus("Pick is off.")
+	else
+		picking = true
+		updatePickButton()
+		lastHoverText = nil
+		setPickedStatus("Aim at a model and click to add it.")
 	end
 end)
 
