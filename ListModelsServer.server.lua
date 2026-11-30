@@ -1,5 +1,5 @@
--- Remote Job Bot r2 · safe boot + captured remote flow
-print("[JobBot] r2 loading")
+-- Remote Job Bot r3 · compact UI + captured remote flow
+print("[JobBot] r3 loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -15,26 +15,19 @@ gui.Name = "RemoteJobGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 
-local bootFrame = Instance.new("Frame")
-bootFrame.Position = UDim2.fromOffset(20, 20)
-bootFrame.Size = UDim2.fromOffset(460, 90)
-bootFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
-bootFrame.BorderSizePixel = 0
-bootFrame.Parent = gui
-Instance.new("UICorner", bootFrame).CornerRadius = UDim.new(0, 8)
-
-local bootLabel = Instance.new("TextLabel")
-bootLabel.Position = UDim2.fromOffset(10, 8)
-bootLabel.Size = UDim2.new(1, -20, 1, -16)
-bootLabel.BackgroundTransparency = 1
-bootLabel.Font = Enum.Font.Code
-bootLabel.TextSize = 12
-bootLabel.TextWrapped = true
-bootLabel.TextXAlignment = Enum.TextXAlignment.Left
-bootLabel.TextYAlignment = Enum.TextYAlignment.Top
-bootLabel.TextColor3 = Color3.fromRGB(255, 130, 130)
-bootLabel.Text = "BOOT..."
-bootLabel.Parent = bootFrame
+local boot = Instance.new("TextLabel")
+boot.Position = UDim2.fromOffset(10, 10)
+boot.Size = UDim2.fromOffset(500, 40)
+boot.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+boot.BorderSizePixel = 0
+boot.Font = Enum.Font.Code
+boot.TextSize = 11
+boot.TextWrapped = true
+boot.TextXAlignment = Enum.TextXAlignment.Left
+boot.TextColor3 = Color3.fromRGB(255, 130, 130)
+boot.Text = "BOOT..."
+boot.ZIndex = 100
+boot.Parent = gui
 
 local bootOk, bootErr = pcall(function()
 
@@ -553,64 +546,64 @@ local function tick()
 	end
 end
 
--- ================= UI =================
+-- ================= compact UI =================
 
 local C = {
-	bg = Color3.fromRGB(18, 18, 22),
-	head = Color3.fromRGB(30, 30, 36),
-	panel = Color3.fromRGB(26, 26, 32),
-	surf = Color3.fromRGB(44, 44, 54),
-	hover = Color3.fromRGB(60, 60, 72),
-	text = Color3.fromRGB(238, 238, 244),
-	muted = Color3.fromRGB(148, 148, 162),
-	accent = Color3.fromRGB(96, 126, 255),
-	ok = Color3.fromRGB(92, 214, 132),
-	line = Color3.fromRGB(64, 64, 78),
+	bg = Color3.fromRGB(16, 16, 20),
+	head = Color3.fromRGB(28, 28, 34),
+	panel = Color3.fromRGB(24, 24, 30),
+	surf = Color3.fromRGB(42, 42, 52),
+	hover = Color3.fromRGB(58, 58, 70),
+	text = Color3.fromRGB(236, 236, 242),
+	muted = Color3.fromRGB(140, 140, 155),
+	accent = Color3.fromRGB(90, 120, 255),
+	ok = Color3.fromRGB(80, 200, 120),
+	line = Color3.fromRGB(60, 60, 74),
 }
 
-local W, H = 700, 520
+local W, H = 640, 430
 
 local win = Instance.new("Frame")
-win.Position = UDim2.new(0, 24, 0, 42)
+win.Position = UDim2.new(0, 24, 0, 46)
 win.Size = UDim2.fromOffset(W, H)
 win.BackgroundColor3 = C.bg
 win.BorderSizePixel = 0
 win.Active = true
 win.Parent = gui
-Instance.new("UICorner", win).CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", win).CornerRadius = UDim.new(0, 10)
 
 local grad = Instance.new("UIGradient", win)
-grad.Color = ColorSequence.new(Color3.fromRGB(24, 24, 32), Color3.fromRGB(12, 12, 16))
+grad.Color = ColorSequence.new(Color3.fromRGB(22, 22, 30), Color3.fromRGB(12, 12, 16))
 grad.Rotation = 90
 
 local stroke = Instance.new("UIStroke", win)
 stroke.Color = C.line
 stroke.Thickness = 1
-stroke.Transparency = 0.3
+stroke.Transparency = 0.35
 
 local head = Instance.new("Frame")
-head.Size = UDim2.new(1, 0, 0, 32)
+head.Size = UDim2.new(1, 0, 0, 30)
 head.BackgroundColor3 = C.head
 head.BorderSizePixel = 0
 head.Active = true
 head.Parent = win
-Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", head).CornerRadius = UDim.new(0, 10)
 
 local title = Instance.new("TextLabel")
-title.Text = "REMOTE JOB BOT r2"
-title.Position = UDim2.fromOffset(12, 0)
-title.Size = UDim2.fromOffset(150, 32)
+title.Text = "REMOTE JOB BOT"
+title.Position = UDim2.fromOffset(10, 0)
+title.Size = UDim2.fromOffset(118, 30)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
-title.TextSize = 12
+title.TextSize = 11
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = C.text
 title.Parent = head
 
 local status = Instance.new("TextLabel")
 status.Text = "start"
-status.Position = UDim2.fromOffset(164, 0)
-status.Size = UDim2.fromOffset(300, 32)
+status.Position = UDim2.fromOffset(132, 0)
+status.Size = UDim2.fromOffset(190, 30)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Gotham
 status.TextSize = 10
@@ -628,33 +621,33 @@ local function btn(text, parent, x, y, w, h, color)
 	b.BorderSizePixel = 0
 	b.AutoButtonColor = false
 	b.Font = Enum.Font.GothamBold
-	b.TextSize = 10
+	b.TextSize = 9
 	b.TextColor3 = C.text
 	b.Parent = parent
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
 	b.MouseEnter:Connect(function() b.BackgroundColor3 = C.hover end)
 	b.MouseLeave:Connect(function() b.BackgroundColor3 = color or C.surf end)
 	return b
 end
 
 local sidebar = Instance.new("Frame")
-sidebar.Position = UDim2.fromOffset(10, 40)
-sidebar.Size = UDim2.fromOffset(90, H - 50)
+sidebar.Position = UDim2.fromOffset(8, 38)
+sidebar.Size = UDim2.fromOffset(70, H - 46)
 sidebar.BackgroundColor3 = C.panel
 sidebar.BorderSizePixel = 0
 sidebar.Parent = win
-Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 7)
 
 local content = Instance.new("Frame")
-content.Position = UDim2.fromOffset(108, 40)
-content.Size = UDim2.fromOffset(W - 118, H - 50)
+content.Position = UDim2.fromOffset(84, 38)
+content.Size = UDim2.fromOffset(W - 92, H - 46)
 content.BackgroundColor3 = C.panel
 content.BorderSizePixel = 0
 content.Parent = win
-Instance.new("UICorner", content).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", content).CornerRadius = UDim.new(0, 7)
 
-local tabNames = { "LOG", "BAY", "TRAVEL" }
 local tabs, tabBtns = {}, {}
+local tabNames = { "LOG", "BAY", "GO" }
 for i, n in ipairs(tabNames) do
 	local t = Instance.new("Frame")
 	t.Size = UDim2.fromScale(1, 1)
@@ -662,7 +655,7 @@ for i, n in ipairs(tabNames) do
 	t.Visible = (i == 1)
 	t.Parent = content
 	tabs[n] = t
-	local b = btn(n, sidebar, 8, 8 + (i - 1) * 32, 74, 26, i == 1 and C.accent or C.surf)
+	local b = btn(n, sidebar, 8, 8 + (i - 1) * 30, 54, 24, i == 1 and C.accent or C.surf)
 	tabBtns[n] = b
 	b.MouseButton1Click:Connect(function()
 		for k, tab in pairs(tabs) do
@@ -672,18 +665,18 @@ for i, n in ipairs(tabNames) do
 	end)
 end
 
-local autoBtn = btn("AUTO ON", sidebar, 8, H - 38, 74, 26, Color3.fromRGB(50, 110, 70))
+local autoBtn = btn("AUTO ON", sidebar, 8, H - 38, 54, 26, Color3.fromRGB(45, 105, 65))
 autoBtn.MouseButton1Click:Connect(function()
 	S.auto = not S.auto
 	autoBtn.Text = S.auto and "AUTO ON" or "AUTO OFF"
-	autoBtn.BackgroundColor3 = S.auto and Color3.fromRGB(50, 110, 70) or C.surf
+	autoBtn.BackgroundColor3 = S.auto and Color3.fromRGB(45, 105, 65) or C.surf
 end)
 
 local logTab = tabs.LOG
 local logBox = Instance.new("TextBox")
 logBox.Position = UDim2.fromOffset(8, 8)
 logBox.Size = UDim2.new(1, -16, 1, -16)
-logBox.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+logBox.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
 logBox.BorderSizePixel = 0
 logBox.Font = Enum.Font.Code
 logBox.TextSize = 10
@@ -696,7 +689,7 @@ logBox.ClearTextOnFocus = false
 logBox.Parent = logTab
 pcall(function() logBox.MultiLine = true end)
 pcall(function() logBox.ReadOnly = true end)
-Instance.new("UICorner", logBox).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", logBox).CornerRadius = UDim.new(0, 6)
 
 local bayTab = tabs.BAY
 local bayInfo = Instance.new("TextLabel")
@@ -712,38 +705,40 @@ bayInfo.TextColor3 = C.text
 bayInfo.Text = "..."
 bayInfo.Parent = bayTab
 
-local travelTab = tabs.TRAVEL
-local travelInfo = Instance.new("TextLabel")
-travelInfo.Text = "TravelToLocation"
-travelInfo.Position = UDim2.fromOffset(10, 150)
-travelInfo.Size = UDim2.new(1, -20, 0, 24)
-travelInfo.BackgroundTransparency = 1
-travelInfo.Font = Enum.Font.Code
-travelInfo.TextSize = 10
-travelInfo.TextXAlignment = Enum.TextXAlignment.Left
-travelInfo.TextColor3 = C.muted
-travelInfo.Parent = travelTab
+local goTab = tabs.GO
+local goInfo = Instance.new("TextLabel")
+goInfo.Text = "TravelToLocation"
+goInfo.Position = UDim2.fromOffset(10, 142)
+goInfo.Size = UDim2.new(1, -20, 0, 36)
+goInfo.BackgroundTransparency = 1
+goInfo.Font = Enum.Font.Code
+goInfo.TextSize = 10
+goInfo.TextXAlignment = Enum.TextXAlignment.Left
+goInfo.TextWrapped = true
+goInfo.TextColor3 = C.muted
+goInfo.Parent = goTab
 
 local places = {
-	"YourGarage", "PartsStore", "PerformanceShop", "PaintShop", "WheelStore",
-	"Auctions", "Dealership", "Junkyard", "DragStrip", "HighBuyer",
+	"YourGarage", "PartsStore", "PerformanceShop", "PaintShop",
+	"WheelStore", "Auctions", "Dealership", "Junkyard",
+	"DragStrip", "HighBuyer",
 }
 for i, name in ipairs(places) do
-	local col = (i - 1) % 3
-	local row = math.floor((i - 1) / 3)
-	local b = btn(name, travelTab, 10 + col * 170, 10 + row * 34, 158, 26, C.surf)
+	local col = (i - 1) % 4
+	local row = math.floor((i - 1) / 4)
+	local b = btn(name, goTab, 10 + col * 132, 10 + row * 32, 124, 26, C.surf)
 	b.MouseButton1Click:Connect(function()
 		local ok, a = pcall(function()
 			if R.Travel then return R.Travel:InvokeServer(name) end
 			return "missing remote"
 		end)
-		travelInfo.Text = name .. " -> " .. tostring(a)
+		goInfo.Text = name .. " -> " .. tostring(a)
 	end)
 end
 
 local travelBox = Instance.new("TextBox")
-travelBox.Position = UDim2.fromOffset(10, 116)
-travelBox.Size = UDim2.fromOffset(330, 26)
+travelBox.Position = UDim2.fromOffset(10, 110)
+travelBox.Size = UDim2.fromOffset(340, 26)
 travelBox.BackgroundColor3 = C.surf
 travelBox.BorderSizePixel = 0
 travelBox.Font = Enum.Font.Code
@@ -751,22 +746,22 @@ travelBox.TextSize = 10
 travelBox.TextColor3 = C.text
 travelBox.PlaceholderText = "custom location"
 travelBox.Text = ""
-travelBox.Parent = travelTab
-Instance.new("UICorner", travelBox).CornerRadius = UDim.new(0, 6)
+travelBox.Parent = goTab
+Instance.new("UICorner", travelBox).CornerRadius = UDim.new(0, 5)
 
-btn("Go", travelTab, 348, 116, 50, 26, C.accent).MouseButton1Click:Connect(function()
+btn("Go", goTab, 358, 110, 50, 26, C.accent).MouseButton1Click:Connect(function()
 	local name = travelBox.Text
 	if name == "" then return end
 	local ok, a = pcall(function()
 		if R.Travel then return R.Travel:InvokeServer(name) end
 		return "missing remote"
 	end)
-	travelInfo.Text = name .. " -> " .. tostring(a)
+	goInfo.Text = name .. " -> " .. tostring(a)
 end)
 
-local copyLogBtn = btn("Copy LOG", head, 470, 4, 78, 24, C.accent)
-local copyTaskBtn = btn("Copy TASKS", head, 554, 4, 92, 24, Color3.fromRGB(70, 90, 150))
-local killBtn = btn("X", head, 652, 4, 34, 24, Color3.fromRGB(130, 38, 38))
+local copyLogBtn = btn("Copy LOG", head, 336, 3, 70, 24, C.accent)
+local copyTaskBtn = btn("Copy TASKS", head, 410, 3, 86, 24, Color3.fromRGB(65, 85, 145))
+local killBtn = btn("X", head, 600, 3, 30, 24, Color3.fromRGB(125, 38, 38))
 
 local function clip(text)
 	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
@@ -786,7 +781,7 @@ local function copy(text, b, label)
 			logBox.SelectionEnd = #text + 1
 		end
 	end)
-	task.delay(1.3, function() if b.Parent then b.Text = label end end)
+	task.delay(1.2, function() if b.Parent then b.Text = label end end)
 end
 
 copyLogBtn.MouseButton1Click:Connect(function()
@@ -831,10 +826,12 @@ local function refreshLog()
 	if logBox.Text ~= text then logBox.Text = text end
 end
 
-log("r2 ready · captured remote flow")
+log("r3 ready · captured remote flow")
 log("Wear -> wait 8s -> Rust -> Charge")
 
 task.spawn(function()
+	while not gui.Parent do task.wait() end
+
 	while gui.Parent and S.auto do
 		pcall(refreshLog)
 
@@ -866,14 +863,13 @@ task.spawn(function()
 	end
 end)
 
-bootLabel.Text = "READY"
-bootFrame.Visible = false
+boot.Visible = false
 
 end)
 
 if not bootOk then
-	bootLabel.Text = "ERROR: " .. tostring(bootErr)
-	bootFrame.Visible = true
+	boot.Text = "ERROR: " .. tostring(bootErr)
+	boot.Visible = true
 end
 
 gui.Parent = playerGui
