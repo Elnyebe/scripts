@@ -32,6 +32,7 @@ local TARGETS = {
 	{ label = "WorldTeleport",    base = "PS", path = { "Modules", "WorldTeleport" } },
 	{ label = "ClientData",       base = "PS", path = { "Modules", "ClientData" } },
 	{ label = "PartInfo",         base = "PS", path = { "Modules", "PartInfo" } },
+	{ label = "CarPartCmds",      base = "PS", path = { "Modules", "CarPartCmds" } },
 }
 
 local function baseOf(name)
