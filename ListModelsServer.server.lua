@@ -1,13 +1,17 @@
 -- LocalScript
 -- Location: StarterPlayer > StarterPlayerScripts
+print("[Picker] loaded")
+
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+local mouse = player:GetMouse()
 
 local WINDOW_WIDTH = 380
-local WINDOW_HEIGHT = 466
+local WINDOW_HEIGHT = 472
 
 local COLORS = {
 	accent = Color3.fromRGB(90, 120, 255),
@@ -22,13 +26,67 @@ local COLORS = {
 	danger = Color3.fromRGB(220, 60, 60),
 }
 
+local KIND_COLORS = {
+	ClickDetector = Color3.fromRGB(255, 170, 90),
+	ProximityPrompt = Color3.fromRGB(120, 220, 140),
+}
+
 local function cleanPath(path)
 	return (path:gsub("^Workspace%.", ""))
 end
 
--- Root GUI
+local function displayName(instance)
+	local ok, full = pcall(function()
+		return instance:GetFullName()
+	end)
+	if ok and type(full) == "string" then
+		return cleanPath(full)
+	end
+	return instance.Name
+end
+
+local function createPanel(parent)
+	local p = Instance.new("ScrollingFrame")
+	p.Position = UDim2.fromOffset(0, 66)
+	p.Size = UDim2.new(1, 0, 1, -66)
+	p.BackgroundColor3 = COLORS.list
+	p.BorderSizePixel = 0
+	p.ScrollBarThickness = 4
+	p.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
+	p.CanvasSize = UDim2.new()
+	p.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = p
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 6)
+	padding.PaddingBottom = UDim.new(0, 6)
+	padding.PaddingLeft = UDim.new(0, 6)
+	padding.PaddingRight = UDim.new(0, 6)
+	padding.Parent = p
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 4)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = p
+
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		p.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 12)
+	end)
+
+	return p
+end
+
+-- Root GUI (replace any previous copy)
+local existing = playerGui:FindFirstChild("ModelPickerGui")
+if existing then
+	existing:Destroy()
+end
+
 local gui = Instance.new("ScreenGui")
-gui.Name = "ModelScannerGui"
+gui.Name = "ModelPickerGui"
 gui.ResetOnSpawn = false
 
 -- Window
@@ -58,7 +116,7 @@ windowStroke.Parent = window
 
 -- Title
 local title = Instance.new("TextLabel")
-title.Text = "Model Scanner V0.1"
+title.Text = "Model Picker"
 title.Position = UDim2.fromOffset(18, 14)
 title.Size = UDim2.new(0, 240, 0, 28)
 title.BackgroundTransparency = 1
@@ -88,12 +146,12 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 8)
 closeCorner.Parent = closeButton
 
--- Restore pill (shown while the window is minimized)
+-- Restore pill
 local restoreButton = Instance.new("TextButton")
 restoreButton.Name = "RestoreButton"
-restoreButton.Text = "☰ Scanner"
+restoreButton.Text = "☰ Picker"
 restoreButton.Position = UDim2.fromOffset(16, 16)
-restoreButton.Size = UDim2.fromOffset(112, 34)
+restoreButton.Size = UDim2.fromOffset(104, 34)
 restoreButton.BackgroundColor3 = COLORS.accent
 restoreButton.BorderSizePixel = 0
 restoreButton.AutoButtonColor = false
@@ -107,38 +165,92 @@ local restoreCorner = Instance.new("UICorner")
 restoreCorner.CornerRadius = UDim.new(0, 8)
 restoreCorner.Parent = restoreButton
 
--- Scan button
-local scanButton = Instance.new("TextButton")
-scanButton.Name = "ScanButton"
-scanButton.Text = "Scan"
-scanButton.Position = UDim2.fromOffset(18, 54)
-scanButton.Size = UDim2.fromOffset(140, 36)
-scanButton.BackgroundColor3 = COLORS.accent
-scanButton.BorderSizePixel = 0
-scanButton.AutoButtonColor = false
-scanButton.Font = Enum.Font.GothamBold
-scanButton.TextSize = 15
-scanButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-scanButton.Parent = window
+-- Tabs
+local pickedTab = Instance.new("TextButton")
+pickedTab.Name = "PickedTab"
+pickedTab.Text = "Picked (0)"
+pickedTab.Position = UDim2.fromOffset(18, 50)
+pickedTab.Size = UDim2.fromOffset(168, 30)
+pickedTab.BackgroundColor3 = COLORS.accent
+pickedTab.BorderSizePixel = 0
+pickedTab.AutoButtonColor = false
+pickedTab.Font = Enum.Font.GothamBold
+pickedTab.TextSize = 13
+pickedTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+pickedTab.Parent = window
 
-local scanCorner = Instance.new("UICorner")
-scanCorner.CornerRadius = UDim.new(0, 9)
-scanCorner.Parent = scanButton
+local pickedTabCorner = Instance.new("UICorner")
+pickedTabCorner.CornerRadius = UDim.new(0, 8)
+pickedTabCorner.Parent = pickedTab
 
--- Teleport button
+local interactionsTab = Instance.new("TextButton")
+interactionsTab.Name = "InteractionsTab"
+interactionsTab.Text = "Interactions (0)"
+interactionsTab.Position = UDim2.fromOffset(194, 50)
+interactionsTab.Size = UDim2.fromOffset(168, 30)
+interactionsTab.BackgroundColor3 = COLORS.surface
+interactionsTab.BorderSizePixel = 0
+interactionsTab.AutoButtonColor = false
+interactionsTab.Font = Enum.Font.GothamBold
+interactionsTab.TextSize = 13
+interactionsTab.TextColor3 = COLORS.muted
+interactionsTab.Parent = window
+
+local interactionsTabCorner = Instance.new("UICorner")
+interactionsTabCorner.CornerRadius = UDim.new(0, 8)
+interactionsTabCorner.Parent = interactionsTab
+
+-- Pages
+local pickedPage = Instance.new("Frame")
+pickedPage.Position = UDim2.fromOffset(18, 88)
+pickedPage.Size = UDim2.new(1, -36, 1, -104)
+pickedPage.BackgroundTransparency = 1
+pickedPage.Parent = window
+
+local interactionsPage = Instance.new("Frame")
+interactionsPage.Position = UDim2.fromOffset(18, 88)
+interactionsPage.Size = UDim2.new(1, -36, 1, -104)
+interactionsPage.BackgroundTransparency = 1
+interactionsPage.Visible = false
+interactionsPage.Parent = window
+
+-- Picked page: buttons
+local pickButton = Instance.new("TextButton")
+pickButton.Name = "PickButton"
+pickButton.Text = "Pick: OFF"
+pickButton.Position = UDim2.fromOffset(0, 0)
+pickButton.Size = UDim2.fromOffset(110, 36)
+pickButton.BackgroundColor3 = COLORS.surface
+pickButton.BorderSizePixel = 0
+pickButton.AutoButtonColor = false
+pickButton.Font = Enum.Font.GothamBold
+pickButton.TextSize = 14
+pickButton.TextColor3 = COLORS.text
+pickButton.Parent = pickedPage
+
+local pickCorner = Instance.new("UICorner")
+pickCorner.CornerRadius = UDim.new(0, 9)
+pickCorner.Parent = pickButton
+
+local pickStroke = Instance.new("UIStroke")
+pickStroke.Color = Color3.fromRGB(80, 80, 94)
+pickStroke.Thickness = 1
+pickStroke.Transparency = 0.5
+pickStroke.Parent = pickButton
+
 local teleportButton = Instance.new("TextButton")
 teleportButton.Name = "TeleportButton"
 teleportButton.Text = "Teleport"
-teleportButton.Position = UDim2.fromOffset(168, 54)
-teleportButton.Size = UDim2.fromOffset(108, 36)
+teleportButton.Position = UDim2.fromOffset(120, 0)
+teleportButton.Size = UDim2.fromOffset(110, 36)
 teleportButton.BackgroundColor3 = COLORS.surface
 teleportButton.BackgroundTransparency = 0.5
 teleportButton.BorderSizePixel = 0
 teleportButton.AutoButtonColor = false
 teleportButton.Font = Enum.Font.GothamBold
-teleportButton.TextSize = 15
+teleportButton.TextSize = 14
 teleportButton.TextColor3 = COLORS.muted
-teleportButton.Parent = window
+teleportButton.Parent = pickedPage
 
 local teleportCorner = Instance.new("UICorner")
 teleportCorner.CornerRadius = UDim.new(0, 9)
@@ -150,86 +262,161 @@ teleportStroke.Thickness = 1
 teleportStroke.Transparency = 0.8
 teleportStroke.Parent = teleportButton
 
--- Copy button
-local copyButton = Instance.new("TextButton")
-copyButton.Name = "CopyButton"
-copyButton.Text = "Copy"
-copyButton.Position = UDim2.fromOffset(286, 54)
-copyButton.Size = UDim2.fromOffset(76, 36)
-copyButton.BackgroundColor3 = COLORS.surface
-copyButton.BorderSizePixel = 0
-copyButton.AutoButtonColor = false
-copyButton.Font = Enum.Font.GothamBold
-copyButton.TextSize = 15
-copyButton.TextColor3 = COLORS.text
-copyButton.Parent = window
+local clearButton = Instance.new("TextButton")
+clearButton.Name = "ClearButton"
+clearButton.Text = "Clear"
+clearButton.Position = UDim2.fromOffset(240, 0)
+clearButton.Size = UDim2.fromOffset(104, 36)
+clearButton.BackgroundColor3 = COLORS.surface
+clearButton.BorderSizePixel = 0
+clearButton.AutoButtonColor = false
+clearButton.Font = Enum.Font.GothamBold
+clearButton.TextSize = 14
+clearButton.TextColor3 = COLORS.muted
+clearButton.Parent = pickedPage
 
-local copyCorner = Instance.new("UICorner")
-copyCorner.CornerRadius = UDim.new(0, 9)
-copyCorner.Parent = copyButton
+local clearCorner = Instance.new("UICorner")
+clearCorner.CornerRadius = UDim.new(0, 9)
+clearCorner.Parent = clearButton
 
-local copyStroke = Instance.new("UIStroke")
-copyStroke.Color = Color3.fromRGB(80, 80, 94)
-copyStroke.Thickness = 1
-copyStroke.Transparency = 0.5
-copyStroke.Parent = copyButton
+local clearStroke = Instance.new("UIStroke")
+clearStroke.Color = Color3.fromRGB(80, 80, 94)
+clearStroke.Thickness = 1
+clearStroke.Transparency = 0.5
+clearStroke.Parent = clearButton
 
--- Status label
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Text = "Press Scan to load every model in the server."
-statusLabel.Position = UDim2.fromOffset(18, 98)
-statusLabel.Size = UDim2.new(0, WINDOW_WIDTH - 36, 0, 16)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Font = Enum.Font.Gotham
-statusLabel.TextSize = 13
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-statusLabel.TextColor3 = COLORS.muted
-statusLabel.Parent = window
+-- Picked page: status + list
+local pickedStatus = Instance.new("TextLabel")
+pickedStatus.Text = "Press Pick, then click a model in the world."
+pickedStatus.Position = UDim2.fromOffset(0, 44)
+pickedStatus.Size = UDim2.new(1, 0, 0, 16)
+pickedStatus.BackgroundTransparency = 1
+pickedStatus.Font = Enum.Font.Gotham
+pickedStatus.TextSize = 13
+pickedStatus.TextXAlignment = Enum.TextXAlignment.Left
+pickedStatus.TextTruncate = Enum.TextTruncate.AtEnd
+pickedStatus.TextColor3 = COLORS.muted
+pickedStatus.Parent = pickedPage
 
--- List panel
-local panel = Instance.new("ScrollingFrame")
-panel.Name = "Panel"
-panel.Position = UDim2.fromOffset(18, 120)
-panel.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 330)
-panel.BackgroundColor3 = COLORS.list
-panel.BorderSizePixel = 0
-panel.ScrollBarThickness = 4
-panel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
-panel.CanvasSize = UDim2.new()
-panel.Parent = window
+local pickedPanel = createPanel(pickedPage)
 
-local panelCorner = Instance.new("UICorner")
-panelCorner.CornerRadius = UDim.new(0, 10)
-panelCorner.Parent = panel
+-- Interactions page: buttons
+local rescanButton = Instance.new("TextButton")
+rescanButton.Name = "RescanButton"
+rescanButton.Text = "Rescan"
+rescanButton.Position = UDim2.fromOffset(0, 0)
+rescanButton.Size = UDim2.fromOffset(90, 36)
+rescanButton.BackgroundColor3 = COLORS.accent
+rescanButton.BorderSizePixel = 0
+rescanButton.AutoButtonColor = false
+rescanButton.Font = Enum.Font.GothamBold
+rescanButton.TextSize = 14
+rescanButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+rescanButton.Parent = interactionsPage
 
-local panelPadding = Instance.new("UIPadding")
-panelPadding.PaddingTop = UDim.new(0, 6)
-panelPadding.PaddingBottom = UDim.new(0, 6)
-panelPadding.PaddingLeft = UDim.new(0, 6)
-panelPadding.PaddingRight = UDim.new(0, 6)
-panelPadding.Parent = panel
+local rescanCorner = Instance.new("UICorner")
+rescanCorner.CornerRadius = UDim.new(0, 9)
+rescanCorner.Parent = rescanButton
 
-local panelLayout = Instance.new("UIListLayout")
-panelLayout.Padding = UDim.new(0, 4)
-panelLayout.SortOrder = Enum.SortOrder.LayoutOrder
-panelLayout.Parent = panel
+local intCopyButton = Instance.new("TextButton")
+intCopyButton.Name = "InteractionsCopyButton"
+intCopyButton.Text = "Copy all"
+intCopyButton.Position = UDim2.fromOffset(100, 0)
+intCopyButton.Size = UDim2.fromOffset(90, 36)
+intCopyButton.BackgroundColor3 = COLORS.surface
+intCopyButton.BorderSizePixel = 0
+intCopyButton.AutoButtonColor = false
+intCopyButton.Font = Enum.Font.GothamBold
+intCopyButton.TextSize = 14
+intCopyButton.TextColor3 = COLORS.text
+intCopyButton.Parent = interactionsPage
 
-panelLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	panel.CanvasSize = UDim2.new(0, 0, 0, panelLayout.AbsoluteContentSize.Y + 12)
-end)
+local intCopyCorner = Instance.new("UICorner")
+intCopyCorner.CornerRadius = UDim.new(0, 9)
+intCopyCorner.Parent = intCopyButton
+
+local intCopyStroke = Instance.new("UIStroke")
+intCopyStroke.Color = Color3.fromRGB(80, 80, 94)
+intCopyStroke.Thickness = 1
+intCopyStroke.Transparency = 0.5
+intCopyStroke.Parent = intCopyButton
+
+-- Interactions page: status + list
+local interactionsStatus = Instance.new("TextLabel")
+interactionsStatus.Text = "Press Rescan to find prompts and click detectors."
+interactionsStatus.Position = UDim2.fromOffset(0, 44)
+interactionsStatus.Size = UDim2.new(1, 0, 0, 16)
+interactionsStatus.BackgroundTransparency = 1
+interactionsStatus.Font = Enum.Font.Gotham
+interactionsStatus.TextSize = 13
+interactionsStatus.TextXAlignment = Enum.TextXAlignment.Left
+interactionsStatus.TextTruncate = Enum.TextTruncate.AtEnd
+interactionsStatus.TextColor3 = COLORS.muted
+interactionsStatus.Parent = interactionsPage
+
+local interactionsPanel = createPanel(interactionsPage)
+
+-- Hover highlight
+local hoverHighlight = Instance.new("Highlight")
+hoverHighlight.Name = "PickerHighlight"
+hoverHighlight.FillColor = COLORS.accent
+hoverHighlight.FillTransparency = 0.65
+hoverHighlight.OutlineColor = COLORS.accent
+hoverHighlight.OutlineTransparency = 0
+hoverHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+hoverHighlight.Enabled = false
+hoverHighlight.Parent = workspace
 
 -- State
-local scanned = {}          -- array of { display = string, full = string }
-local scanBusy = false
-local buildToken = 0
+local picking = false
+local mouseOverWindow = false
+local lastHoverText = nil
+
+local picked = {}
+local pickedSet = {}
+local pickedRows = {}
 local selectedIndex = nil
-local rowButtons = {}
+
+local interactions = {}
+local interactionsScanned = false
+local activeTab = "picked"
 
 -- Functions
-local function setStatus(text, color)
-	statusLabel.Text = text
-	statusLabel.TextColor3 = color or COLORS.muted
+local function setPickedStatus(text, color)
+	pickedStatus.Text = text
+	pickedStatus.TextColor3 = color or COLORS.muted
+end
+
+local function setInteractionsStatus(text, color)
+	interactionsStatus.Text = text
+	interactionsStatus.TextColor3 = color or COLORS.muted
+end
+
+local function minimizeWindow()
+	window.Visible = false
+	restoreButton.Visible = true
+	mouseOverWindow = false
+end
+
+local function restoreWindow()
+	window.Visible = true
+	restoreButton.Visible = false
+end
+
+local function updatePickButton()
+	if picking then
+		pickButton.Text = "Pick: ON"
+		pickButton.BackgroundColor3 = COLORS.accent
+		pickButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+		pickStroke.Color = COLORS.accent
+		pickStroke.Transparency = 0.1
+	else
+		pickButton.Text = "Pick: OFF"
+		pickButton.BackgroundColor3 = COLORS.surface
+		pickButton.TextColor3 = COLORS.text
+		pickStroke.Color = Color3.fromRGB(80, 80, 94)
+		pickStroke.Transparency = 0.5
+	end
 end
 
 local function updateTeleportState()
@@ -239,80 +426,92 @@ local function updateTeleportState()
 	teleportStroke.Transparency = enabled and 0.2 or 0.8
 end
 
-local function minimizeWindow()
-	window.Visible = false
-	restoreButton.Visible = true
+local function getModelFromPart(part)
+	if not part or part:IsA("Terrain") then
+		return nil
+	end
+	local model = part:FindFirstAncestorOfClass("Model")
+	if model then
+		return model
+	end
+	return part
 end
 
-local function restoreWindow()
-	window.Visible = true
-	restoreButton.Visible = false
+local function isLocalCharacter(instance)
+	local character = player.Character
+	if not character then
+		return false
+	end
+	return instance == character or instance:IsDescendantOf(character)
 end
 
-local function clearRows()
-	buildToken = buildToken + 1
-	rowButtons = {}
-	selectedIndex = nil
-	updateTeleportState()
+local function getTeleportCFrame(instance)
+	if not (instance:IsA("Model") or instance:IsA("BasePart")) then
+		return nil
+	end
 
-	for _, child in ipairs(panel:GetChildren()) do
+	local ok, cf, size = pcall(function()
+		return instance:GetBoundingBox()
+	end)
+
+	if not ok or not cf then
+		return nil
+	end
+
+	return cf + Vector3.new(0, size.Y * 0.5 + 6, 0)
+end
+
+local function moveCharacter(cf)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+
+	if not (humanoid and root and humanoid.Health > 0) then
+		return false
+	end
+
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	character:PivotTo(cf)
+	return true
+end
+
+local function updatePickedTabLabel()
+	pickedTab.Text = "Picked (" .. #picked .. ")"
+end
+
+local function refreshPicked()
+	for _, child in ipairs(pickedPanel:GetChildren()) do
 		if child:IsA("TextButton") or child:IsA("TextLabel") then
 			child:Destroy()
 		end
 	end
-end
 
-local function showEmpty(text)
-	clearRows()
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(1, 0, 0, 80)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.Gotham
-	label.TextSize = 14
-	label.TextColor3 = COLORS.muted
-	label.TextWrapped = true
-	label.TextYAlignment = Enum.TextYAlignment.Center
-	label.Text = text
-	label.Parent = panel
-end
+	pickedRows = {}
+	updatePickedTabLabel()
 
-local function selectRow(index)
-	selectedIndex = index
-
-	for i, row in pairs(rowButtons) do
-		if i == index then
-			row.BackgroundColor3 = COLORS.accent
-			row.BackgroundTransparency = 0
-		else
-			row.BackgroundColor3 = COLORS.surface
-			row.BackgroundTransparency = 0.15
-		end
+	if #picked == 0 then
+		selectedIndex = nil
+		updateTeleportState()
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, 0, 0, 90)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.Gotham
+		label.TextSize = 14
+		label.TextColor3 = COLORS.muted
+		label.TextWrapped = true
+		label.TextYAlignment = Enum.TextYAlignment.Center
+		label.Text = "Nothing picked yet.\nPress Pick, then click a model."
+		label.Parent = pickedPanel
+		return
 	end
 
-	updateTeleportState()
-
-	local record = scanned[index]
-	if record then
-		setStatus("Selected: " .. record.display .. " — press Teleport.")
-	end
-end
-
-local function buildRows(records)
-	clearRows()
-	local token = buildToken
-	local order = 0
-
-	for index, record in ipairs(records) do
-		if token ~= buildToken then
-			return
-		end
-
-		order = order + 1
+	for index, instance in ipairs(picked) do
 		local row = Instance.new("TextButton")
-		row.LayoutOrder = order
+		row.LayoutOrder = index
 		row.Size = UDim2.new(1, 0, 0, 34)
-		row.BackgroundColor3 = COLORS.surface
-		row.BackgroundTransparency = 0.15
+		row.BackgroundColor3 = (index == selectedIndex) and COLORS.accent or COLORS.surface
+		row.BackgroundTransparency = (index == selectedIndex) and 0 or 0.15
 		row.BorderSizePixel = 0
 		row.AutoButtonColor = false
 		row.Font = Enum.Font.Gotham
@@ -320,8 +519,8 @@ local function buildRows(records)
 		row.TextColor3 = COLORS.text
 		row.TextXAlignment = Enum.TextXAlignment.Left
 		row.TextTruncate = Enum.TextTruncate.AtEnd
-		row.Text = record.display
-		row.Parent = panel
+		row.Text = displayName(instance)
+		row.Parent = pickedPanel
 
 		local corner = Instance.new("UICorner")
 		corner.CornerRadius = UDim.new(0, 8)
@@ -332,7 +531,7 @@ local function buildRows(records)
 		padding.PaddingRight = UDim.new(0, 12)
 		padding.Parent = row
 
-		rowButtons[index] = row
+		pickedRows[index] = row
 
 		row.MouseEnter:Connect(function()
 			if selectedIndex ~= index then
@@ -349,13 +548,161 @@ local function buildRows(records)
 		end)
 
 		row.MouseButton1Click:Connect(function()
-			selectRow(index)
+			selectedIndex = index
+			for i, r in pairs(pickedRows) do
+				if i == index then
+					r.BackgroundColor3 = COLORS.accent
+					r.BackgroundTransparency = 0
+				else
+					r.BackgroundColor3 = COLORS.surface
+					r.BackgroundTransparency = 0.15
+				end
+			end
+			updateTeleportState()
+			setPickedStatus("Selected: " .. displayName(instance) .. " — press Teleport.")
 		end)
+	end
 
-		if index % 40 == 0 then
-			task.wait()
+	updateTeleportState()
+end
+
+local function addPicked(model)
+	if pickedSet[model] then
+		setPickedStatus("Already in the list: " .. displayName(model))
+		return
+	end
+
+	pickedSet[model] = true
+	table.insert(picked, model)
+	selectedIndex = #picked
+	refreshPicked()
+	setPickedStatus("Added: " .. displayName(model) .. " — keep clicking or turn Pick off.", COLORS.text)
+end
+
+local function teleportTo(instance)
+	if not instance or not instance.Parent or not instance:IsDescendantOf(workspace) then
+		setPickedStatus("That model isn't loaded anymore — pick it again.")
+		return
+	end
+
+	local cf = getTeleportCFrame(instance)
+	if not cf then
+		setPickedStatus("Can't find a position for that model.")
+		return
+	end
+
+	if not moveCharacter(cf) then
+		setPickedStatus("Your character isn't ready yet — try again.")
+		return
+	end
+
+	setPickedStatus("Teleported to " .. displayName(instance) .. ".", COLORS.text)
+	minimizeWindow()
+end
+
+local function refreshInteractions()
+	for _, child in ipairs(interactionsPanel:GetChildren()) do
+		if child:IsA("Frame") or child:IsA("TextLabel") then
+			child:Destroy()
 		end
 	end
+
+	interactionsTab.Text = "Interactions (" .. #interactions .. ")"
+
+	if #interactions == 0 then
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, 0, 0, 90)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.Gotham
+		label.TextSize = 14
+		label.TextColor3 = COLORS.muted
+		label.TextWrapped = true
+		label.TextYAlignment = Enum.TextYAlignment.Center
+		label.Text = "No prompts or click detectors found.\nMove around, then press Rescan."
+		label.Parent = interactionsPanel
+		return
+	end
+
+	for index, entry in ipairs(interactions) do
+		local row = Instance.new("Frame")
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, 0, 0, 34)
+		row.BackgroundColor3 = COLORS.surface
+		row.BackgroundTransparency = 0.15
+		row.BorderSizePixel = 0
+		row.Parent = interactionsPanel
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = row
+
+		local kindLabel = Instance.new("TextLabel")
+		kindLabel.Position = UDim2.fromOffset(12, 0)
+		kindLabel.Size = UDim2.new(0, 108, 1, 0)
+		kindLabel.BackgroundTransparency = 1
+		kindLabel.Font = Enum.Font.GothamBold
+		kindLabel.TextSize = 12
+		kindLabel.TextXAlignment = Enum.TextXAlignment.Left
+		kindLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		kindLabel.TextColor3 = KIND_COLORS[entry.kind] or COLORS.text
+		kindLabel.Text = entry.kind
+		kindLabel.Parent = row
+
+		local pathLabel = Instance.new("TextLabel")
+		pathLabel.Position = UDim2.fromOffset(124, 0)
+		pathLabel.Size = UDim2.new(1, -136, 1, 0)
+		pathLabel.BackgroundTransparency = 1
+		pathLabel.Font = Enum.Font.Gotham
+		pathLabel.TextSize = 13
+		pathLabel.TextXAlignment = Enum.TextXAlignment.Left
+		pathLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		pathLabel.TextColor3 = COLORS.text
+		pathLabel.Text = entry.path .. (entry.detail ~= "" and ("  (" .. entry.detail .. ")") or "")
+		pathLabel.Parent = row
+	end
+end
+
+local function scanInteractions()
+	local list = {}
+
+	for _, instance in ipairs(workspace:GetDescendants()) do
+		local kind = nil
+		if instance:IsA("ClickDetector") then
+			kind = "ClickDetector"
+		elseif instance:IsA("ProximityPrompt") then
+			kind = "ProximityPrompt"
+		end
+
+		if kind then
+			local parent = instance.Parent
+			local path = parent and displayName(parent) or "?"
+			local detail = ""
+
+			if kind == "ProximityPrompt" then
+				local action = instance.ActionText
+				local obj = instance.ObjectText
+				detail = (action ~= "" and action or "Interact") .. " / " .. (obj ~= "" and obj or "?")
+			end
+
+			table.insert(list, {
+				kind = kind,
+				path = path,
+				detail = detail,
+			})
+		end
+	end
+
+	table.sort(list, function(a, b)
+		if a.path:lower() == b.path:lower() then
+			return a.kind < b.kind
+		end
+		return a.path:lower() < b.path:lower()
+	end)
+
+	interactions = list
+	interactionsScanned = true
+	refreshInteractions()
+	setInteractionsStatus(#interactions .. " interaction objects found (client-visible).")
 end
 
 local function showTextOverlay(text)
@@ -424,179 +771,124 @@ local function showTextOverlay(text)
 	end)
 end
 
--- Path lookup: returns (instance, deepestLoadedAncestor)
-local function resolvePath(fullName)
-	local parts = string.split(fullName, ".")
-	local current = game
-
-	for _, part in ipairs(parts) do
-		local nextInstance = current:FindFirstChild(part)
-		if not nextInstance then
-			return nil, current
-		end
-		current = nextInstance
-	end
-
-	return current, current
-end
-
-local function getTeleportCFrame(instance)
-	if not (instance:IsA("Model") or instance:IsA("BasePart")) then
-		return nil
-	end
-
-	local ok, cf, size = pcall(function()
-		return instance:GetBoundingBox()
+local function copyText(text, button, defaultLabel)
+	local ok = pcall(function()
+		setclipboard(text)
 	end)
 
-	if not ok or not cf then
-		return nil
-	end
-
-	return cf + Vector3.new(0, size.Y * 0.5 + 6, 0)
-end
-
-local function moveCharacter(cf)
-	local character = player.Character
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-
-	if not (humanoid and root and humanoid.Health > 0) then
-		return false
-	end
-
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-	character:PivotTo(cf)
-	return true
-end
-
-local function doTeleport()
-	local index = selectedIndex
-	local record = index and scanned[index]
-
-	if not record then
-		setStatus("Select a model first.")
-		return
-	end
-
-	local target, deepest = resolvePath(record.full)
-
-	if target then
-		local cf = getTeleportCFrame(target)
-		if not cf then
-			setStatus("Can't find a position for " .. record.display .. ".")
-			return
-		end
-		if not moveCharacter(cf) then
-			setStatus("Your character isn't ready yet — try again.")
-			return
-		end
-		setStatus("Teleported to " .. record.display .. ".", COLORS.text)
-		minimizeWindow()
-		return
-	end
-
-	-- Not streamed in: move to the closest loaded parent, then retry once.
-	if deepest and deepest ~= workspace
-		and (deepest:IsA("Model") or deepest:IsA("BasePart")) then
-		local cf = getTeleportCFrame(deepest)
-		if cf and moveCharacter(cf) then
-			setStatus("Not loaded yet — moved near " .. deepest.Name .. ". Retrying…")
-			minimizeWindow()
-
-			local token = buildToken
-			task.delay(1.2, function()
-				if buildToken ~= token or selectedIndex ~= index then
-					return
-				end
-
-				local loaded = resolvePath(record.full)
-				if loaded then
-					local newCf = getTeleportCFrame(loaded)
-					if newCf and moveCharacter(newCf) then
-						setStatus("Teleported to " .. record.display .. ".", COLORS.text)
-					end
-				end
-			end)
-			return
-		end
-	end
-
-	setStatus("That model isn't loaded on your client. Get closer, then Scan again.")
-end
-
-local function doScan()
-	if scanBusy then
-		return
-	end
-
-	scanBusy = true
-	scanButton.Text = "Scanning…"
-	setStatus("Scanning the server…")
-
-	local remote = ReplicatedStorage:FindFirstChild("MapScanRequest")
-	local result = nil
-	local source = nil
-
-	if remote and remote:IsA("RemoteFunction") then
-		local ok, data = pcall(function()
-			return remote:InvokeServer()
+	if ok then
+		button.Text = "Copied"
+		task.delay(1.2, function()
+			button.Text = defaultLabel
 		end)
-
-		if ok and type(data) == "table" then
-			result = data
-			source = "server"
-		end
-	end
-
-	if not result then
-		local paths = {}
-		for _, instance in ipairs(workspace:GetDescendants()) do
-			if instance:IsA("Model") then
-				table.insert(paths, instance:GetFullName())
-			end
-		end
-		result = paths
-		source = "local"
-	end
-
-	local records = {}
-	for _, path in ipairs(result) do
-		if type(path) == "string" then
-			table.insert(records, { display = cleanPath(path), full = path })
-		end
-	end
-	table.sort(records, function(a, b)
-		return a.display:lower() < b.display:lower()
-	end)
-
-	scanned = records
-	scanBusy = false
-	scanButton.Text = "Scan"
-
-	if #scanned == 0 then
-		setStatus("No models found.")
-		showEmpty("No models found.")
-		return
-	end
-
-	if source == "server" then
-		setStatus(#scanned .. " models from the server — pick one, then Teleport.")
 	else
-		setStatus(#scanned .. " models (local only) — add the server Script for the full map.")
+		showTextOverlay(text)
 	end
-
-	buildRows(scanned)
 end
 
--- Hover styles
-scanButton.MouseEnter:Connect(function()
-	scanButton.BackgroundColor3 = COLORS.accentHover
+local function setTab(tab)
+	activeTab = tab
+	local pickedActive = tab == "picked"
+
+	pickedPage.Visible = pickedActive
+	interactionsPage.Visible = not pickedActive
+
+	if pickedActive then
+		pickedTab.BackgroundColor3 = COLORS.accent
+		pickedTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+		interactionsTab.BackgroundColor3 = COLORS.surface
+		interactionsTab.TextColor3 = COLORS.muted
+	else
+		pickedTab.BackgroundColor3 = COLORS.surface
+		pickedTab.TextColor3 = COLORS.muted
+		interactionsTab.BackgroundColor3 = COLORS.accent
+		interactionsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+		if not interactionsScanned then
+			scanInteractions()
+		end
+	end
+end
+
+-- Window hover tracking (so clicks on the panel don't add models)
+window.MouseEnter:Connect(function()
+	mouseOverWindow = true
 end)
 
-scanButton.MouseLeave:Connect(function()
-	scanButton.BackgroundColor3 = COLORS.accent
+window.MouseLeave:Connect(function()
+	mouseOverWindow = false
+end)
+
+-- Hover readout + highlight
+RunService.RenderStepped:Connect(function()
+	if not picking then
+		if hoverHighlight.Enabled then
+			hoverHighlight.Enabled = false
+			hoverHighlight.Adornee = nil
+		end
+		return
+	end
+
+	local model = getModelFromPart(mouse.Target)
+
+	if model and isLocalCharacter(model) then
+		model = nil
+	end
+
+	if model then
+		if hoverHighlight.Adornee ~= model then
+			hoverHighlight.Adornee = model
+		end
+		hoverHighlight.Enabled = true
+
+		local text = "Aim: " .. displayName(model)
+		if text ~= lastHoverText then
+			lastHoverText = text
+			setPickedStatus(text, COLORS.text)
+		end
+	else
+		hoverHighlight.Enabled = false
+		hoverHighlight.Adornee = nil
+
+		if lastHoverText ~= "Aim at a model and click." then
+			lastHoverText = "Aim at a model and click."
+			setPickedStatus("Aim at a model and click.")
+		end
+	end
+end)
+
+-- Click to add
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not picking then
+		return
+	end
+	if gameProcessed or mouseOverWindow then
+		return
+	end
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		return
+	end
+
+	local model = getModelFromPart(mouse.Target)
+	if not model or isLocalCharacter(model) then
+		setPickedStatus("Nothing to add there.")
+		return
+	end
+
+	addPicked(model)
+end)
+
+-- Hover styles
+pickButton.MouseEnter:Connect(function()
+	if not picking then
+		pickButton.BackgroundColor3 = COLORS.surfaceHover
+	end
+end)
+
+pickButton.MouseLeave:Connect(function()
+	if not picking then
+		pickButton.BackgroundColor3 = COLORS.surface
+	end
 end)
 
 teleportButton.MouseEnter:Connect(function()
@@ -609,12 +901,54 @@ teleportButton.MouseLeave:Connect(function()
 	teleportButton.BackgroundColor3 = COLORS.surface
 end)
 
-copyButton.MouseEnter:Connect(function()
-	copyButton.BackgroundColor3 = COLORS.surfaceHover
+clearButton.MouseEnter:Connect(function()
+	clearButton.BackgroundColor3 = COLORS.surfaceHover
+	clearButton.TextColor3 = COLORS.text
 end)
 
-copyButton.MouseLeave:Connect(function()
-	copyButton.BackgroundColor3 = COLORS.surface
+clearButton.MouseLeave:Connect(function()
+	clearButton.BackgroundColor3 = COLORS.surface
+	clearButton.TextColor3 = COLORS.muted
+end)
+
+rescanButton.MouseEnter:Connect(function()
+	rescanButton.BackgroundColor3 = COLORS.accentHover
+end)
+
+rescanButton.MouseLeave:Connect(function()
+	rescanButton.BackgroundColor3 = COLORS.accent
+end)
+
+intCopyButton.MouseEnter:Connect(function()
+	intCopyButton.BackgroundColor3 = COLORS.surfaceHover
+end)
+
+intCopyButton.MouseLeave:Connect(function()
+	intCopyButton.BackgroundColor3 = COLORS.surface
+end)
+
+pickedTab.MouseEnter:Connect(function()
+	if activeTab ~= "picked" then
+		pickedTab.BackgroundColor3 = COLORS.surfaceHover
+	end
+end)
+
+pickedTab.MouseLeave:Connect(function()
+	if activeTab ~= "picked" then
+		pickedTab.BackgroundColor3 = COLORS.surface
+	end
+end)
+
+interactionsTab.MouseEnter:Connect(function()
+	if activeTab ~= "interactions" then
+		interactionsTab.BackgroundColor3 = COLORS.surfaceHover
+	end
+end)
+
+interactionsTab.MouseLeave:Connect(function()
+	if activeTab ~= "interactions" then
+		interactionsTab.BackgroundColor3 = COLORS.surface
+	end
 end)
 
 restoreButton.MouseEnter:Connect(function()
@@ -638,42 +972,80 @@ closeButton.MouseLeave:Connect(function()
 end)
 
 -- Events
-scanButton.MouseButton1Click:Connect(doScan)
-teleportButton.MouseButton1Click:Connect(doTeleport)
-restoreButton.MouseButton1Click:Connect(restoreWindow)
+pickButton.MouseButton1Click:Connect(function()
+	picking = not picking
+	updatePickButton()
+	lastHoverText = nil
 
-copyButton.MouseButton1Click:Connect(function()
-	if #scanned == 0 then
+	if picking then
+		setPickedStatus("Aim at a model and click to add it.")
+	else
+		hoverHighlight.Enabled = false
+		hoverHighlight.Adornee = nil
+		setPickedStatus("Pick is off.")
+	end
+end)
+
+teleportButton.MouseButton1Click:Connect(function()
+	local instance = selectedIndex and picked[selectedIndex]
+	if not instance then
+		setPickedStatus("Select a row first.")
+		return
+	end
+	teleportTo(instance)
+end)
+
+clearButton.MouseButton1Click:Connect(function()
+	picked = {}
+	pickedSet = {}
+	selectedIndex = nil
+	refreshPicked()
+	setPickedStatus("List cleared.")
+end)
+
+rescanButton.MouseButton1Click:Connect(function()
+	scanInteractions()
+end)
+
+intCopyButton.MouseButton1Click:Connect(function()
+	if #interactions == 0 then
 		return
 	end
 
 	local lines = {}
-	for _, record in ipairs(scanned) do
-		table.insert(lines, record.display)
+	for _, entry in ipairs(interactions) do
+		local line = entry.kind .. " | " .. entry.path
+		if entry.detail ~= "" then
+			line = line .. " | " .. entry.detail
+		end
+		table.insert(lines, line)
 	end
 
-	local text = table.concat(lines, "\n")
-	local ok = pcall(function()
-		setclipboard(text)
-	end)
-
-	if ok then
-		copyButton.Text = "Copied"
-		task.delay(1.2, function()
-			copyButton.Text = "Copy"
-		end)
-	else
-		showTextOverlay(text)
-	end
+	copyText(table.concat(lines, "\n"), intCopyButton, "Copy all")
 end)
+
+pickedTab.MouseButton1Click:Connect(function()
+	setTab("picked")
+end)
+
+interactionsTab.MouseButton1Click:Connect(function()
+	setTab("interactions")
+end)
+
+restoreButton.MouseButton1Click:Connect(restoreWindow)
 
 closeButton.MouseButton1Click:Connect(function()
 	gui:Destroy()
-	script:Disable()
+	pcall(function()
+		script:Disable()
+	end)
 end)
 
 -- Initial state
+updatePickButton()
 updateTeleportState()
-setStatus("Press Scan to load every model in the server.")
-showEmpty("Nothing here yet.\nPress Scan to load the whole server.")
+refreshPicked()
+refreshInteractions()
+setTab("picked")
+
 gui.Parent = playerGui
