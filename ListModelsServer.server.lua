@@ -2,12 +2,13 @@
 -- Location: StarterPlayer > StarterPlayerScripts
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextChatService = game:GetService("TextChatService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 local WINDOW_WIDTH = 380
-local WINDOW_HEIGHT = 466
+local WINDOW_HEIGHT = 472
 
 local COLORS = {
 	accent = Color3.fromRGB(90, 120, 255),
@@ -22,8 +23,56 @@ local COLORS = {
 	danger = Color3.fromRGB(220, 60, 60),
 }
 
+local RARITY_COLORS = {
+	common = Color3.fromRGB(170, 170, 180),
+	uncommon = Color3.fromRGB(90, 200, 110),
+	rare = Color3.fromRGB(90, 150, 255),
+	epic = Color3.fromRGB(180, 110, 255),
+	legendary = Color3.fromRGB(255, 190, 70),
+	mythic = Color3.fromRGB(255, 90, 90),
+	exotic = Color3.fromRGB(255, 120, 200),
+}
+
 local function cleanPath(path)
 	return (path:gsub("^Workspace%.", ""))
+end
+
+local function rarityColor(rarity)
+	return RARITY_COLORS[(rarity or ""):lower()] or COLORS.text
+end
+
+local function createPanel(parent)
+	local p = Instance.new("ScrollingFrame")
+	p.Position = UDim2.fromOffset(0, 66)
+	p.Size = UDim2.new(1, 0, 1, -66)
+	p.BackgroundColor3 = COLORS.list
+	p.BorderSizePixel = 0
+	p.ScrollBarThickness = 4
+	p.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
+	p.CanvasSize = UDim2.new()
+	p.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = p
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 6)
+	padding.PaddingBottom = UDim.new(0, 6)
+	padding.PaddingLeft = UDim.new(0, 6)
+	padding.PaddingRight = UDim.new(0, 6)
+	padding.Parent = p
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 4)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = p
+
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		p.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 12)
+	end)
+
+	return p
 end
 
 -- Root GUI
@@ -107,11 +156,60 @@ local restoreCorner = Instance.new("UICorner")
 restoreCorner.CornerRadius = UDim.new(0, 8)
 restoreCorner.Parent = restoreButton
 
--- Scan button
+-- Tabs
+local modelsTab = Instance.new("TextButton")
+modelsTab.Name = "ModelsTab"
+modelsTab.Text = "Models"
+modelsTab.Position = UDim2.fromOffset(18, 50)
+modelsTab.Size = UDim2.fromOffset(168, 30)
+modelsTab.BackgroundColor3 = COLORS.accent
+modelsTab.BorderSizePixel = 0
+modelsTab.AutoButtonColor = false
+modelsTab.Font = Enum.Font.GothamBold
+modelsTab.TextSize = 13
+modelsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+modelsTab.Parent = window
+
+local modelsTabCorner = Instance.new("UICorner")
+modelsTabCorner.CornerRadius = UDim.new(0, 8)
+modelsTabCorner.Parent = modelsTab
+
+local announcedTab = Instance.new("TextButton")
+announcedTab.Name = "AnnouncedTab"
+announcedTab.Text = "Announced (0)"
+announcedTab.Position = UDim2.fromOffset(194, 50)
+announcedTab.Size = UDim2.fromOffset(168, 30)
+announcedTab.BackgroundColor3 = COLORS.surface
+announcedTab.BorderSizePixel = 0
+announcedTab.AutoButtonColor = false
+announcedTab.Font = Enum.Font.GothamBold
+announcedTab.TextSize = 13
+announcedTab.TextColor3 = COLORS.muted
+announcedTab.Parent = window
+
+local announcedTabCorner = Instance.new("UICorner")
+announcedTabCorner.CornerRadius = UDim.new(0, 8)
+announcedTabCorner.Parent = announcedTab
+
+-- Pages
+local modelsPage = Instance.new("Frame")
+modelsPage.Position = UDim2.fromOffset(18, 88)
+modelsPage.Size = UDim2.new(1, -36, 1, -104)
+modelsPage.BackgroundTransparency = 1
+modelsPage.Parent = window
+
+local announcedPage = Instance.new("Frame")
+announcedPage.Position = UDim2.fromOffset(18, 88)
+announcedPage.Size = UDim2.new(1, -36, 1, -104)
+announcedPage.BackgroundTransparency = 1
+announcedPage.Visible = false
+announcedPage.Parent = window
+
+-- Models page: buttons
 local scanButton = Instance.new("TextButton")
 scanButton.Name = "ScanButton"
 scanButton.Text = "Scan"
-scanButton.Position = UDim2.fromOffset(18, 54)
+scanButton.Position = UDim2.fromOffset(0, 0)
 scanButton.Size = UDim2.fromOffset(140, 36)
 scanButton.BackgroundColor3 = COLORS.accent
 scanButton.BorderSizePixel = 0
@@ -119,17 +217,16 @@ scanButton.AutoButtonColor = false
 scanButton.Font = Enum.Font.GothamBold
 scanButton.TextSize = 15
 scanButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-scanButton.Parent = window
+scanButton.Parent = modelsPage
 
 local scanCorner = Instance.new("UICorner")
 scanCorner.CornerRadius = UDim.new(0, 9)
 scanCorner.Parent = scanButton
 
--- Teleport button
 local teleportButton = Instance.new("TextButton")
 teleportButton.Name = "TeleportButton"
 teleportButton.Text = "Teleport"
-teleportButton.Position = UDim2.fromOffset(168, 54)
+teleportButton.Position = UDim2.fromOffset(150, 0)
 teleportButton.Size = UDim2.fromOffset(108, 36)
 teleportButton.BackgroundColor3 = COLORS.surface
 teleportButton.BackgroundTransparency = 0.5
@@ -138,7 +235,7 @@ teleportButton.AutoButtonColor = false
 teleportButton.Font = Enum.Font.GothamBold
 teleportButton.TextSize = 15
 teleportButton.TextColor3 = COLORS.muted
-teleportButton.Parent = window
+teleportButton.Parent = modelsPage
 
 local teleportCorner = Instance.new("UICorner")
 teleportCorner.CornerRadius = UDim.new(0, 9)
@@ -150,11 +247,10 @@ teleportStroke.Thickness = 1
 teleportStroke.Transparency = 0.8
 teleportStroke.Parent = teleportButton
 
--- Copy button
 local copyButton = Instance.new("TextButton")
 copyButton.Name = "CopyButton"
 copyButton.Text = "Copy"
-copyButton.Position = UDim2.fromOffset(286, 54)
+copyButton.Position = UDim2.fromOffset(268, 0)
 copyButton.Size = UDim2.fromOffset(76, 36)
 copyButton.BackgroundColor3 = COLORS.surface
 copyButton.BorderSizePixel = 0
@@ -162,7 +258,7 @@ copyButton.AutoButtonColor = false
 copyButton.Font = Enum.Font.GothamBold
 copyButton.TextSize = 15
 copyButton.TextColor3 = COLORS.text
-copyButton.Parent = window
+copyButton.Parent = modelsPage
 
 local copyCorner = Instance.new("UICorner")
 copyCorner.CornerRadius = UDim.new(0, 9)
@@ -174,62 +270,109 @@ copyStroke.Thickness = 1
 copyStroke.Transparency = 0.5
 copyStroke.Parent = copyButton
 
--- Status label
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Text = "Press Scan to load every model in the server."
-statusLabel.Position = UDim2.fromOffset(18, 98)
-statusLabel.Size = UDim2.new(0, WINDOW_WIDTH - 36, 0, 16)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Font = Enum.Font.Gotham
-statusLabel.TextSize = 13
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-statusLabel.TextColor3 = COLORS.muted
-statusLabel.Parent = window
+-- Models page: status + list
+local modelsStatus = Instance.new("TextLabel")
+modelsStatus.Text = "Press Scan to load every model in the server."
+modelsStatus.Position = UDim2.fromOffset(0, 44)
+modelsStatus.Size = UDim2.new(1, 0, 0, 16)
+modelsStatus.BackgroundTransparency = 1
+modelsStatus.Font = Enum.Font.Gotham
+modelsStatus.TextSize = 13
+modelsStatus.TextXAlignment = Enum.TextXAlignment.Left
+modelsStatus.TextTruncate = Enum.TextTruncate.AtEnd
+modelsStatus.TextColor3 = COLORS.muted
+modelsStatus.Parent = modelsPage
 
--- List panel
-local panel = Instance.new("ScrollingFrame")
-panel.Name = "Panel"
-panel.Position = UDim2.fromOffset(18, 120)
-panel.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 330)
-panel.BackgroundColor3 = COLORS.list
-panel.BorderSizePixel = 0
-panel.ScrollBarThickness = 4
-panel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
-panel.CanvasSize = UDim2.new()
-panel.Parent = window
+local modelsPanel = createPanel(modelsPage)
 
-local panelCorner = Instance.new("UICorner")
-panelCorner.CornerRadius = UDim.new(0, 10)
-panelCorner.Parent = panel
+-- Announced page: buttons
+local annCopyButton = Instance.new("TextButton")
+annCopyButton.Name = "AnnouncedCopyButton"
+annCopyButton.Text = "Copy all"
+annCopyButton.Position = UDim2.fromOffset(0, 0)
+annCopyButton.Size = UDim2.fromOffset(90, 36)
+annCopyButton.BackgroundColor3 = COLORS.surface
+annCopyButton.BorderSizePixel = 0
+annCopyButton.AutoButtonColor = false
+annCopyButton.Font = Enum.Font.GothamBold
+annCopyButton.TextSize = 14
+annCopyButton.TextColor3 = COLORS.text
+annCopyButton.Parent = announcedPage
 
-local panelPadding = Instance.new("UIPadding")
-panelPadding.PaddingTop = UDim.new(0, 6)
-panelPadding.PaddingBottom = UDim.new(0, 6)
-panelPadding.PaddingLeft = UDim.new(0, 6)
-panelPadding.PaddingRight = UDim.new(0, 6)
-panelPadding.Parent = panel
+local annCopyCorner = Instance.new("UICorner")
+annCopyCorner.CornerRadius = UDim.new(0, 9)
+annCopyCorner.Parent = annCopyButton
 
-local panelLayout = Instance.new("UIListLayout")
-panelLayout.Padding = UDim.new(0, 4)
-panelLayout.SortOrder = Enum.SortOrder.LayoutOrder
-panelLayout.Parent = panel
+local annCopyStroke = Instance.new("UIStroke")
+annCopyStroke.Color = Color3.fromRGB(80, 80, 94)
+annCopyStroke.Thickness = 1
+annCopyStroke.Transparency = 0.5
+annCopyStroke.Parent = annCopyButton
 
-panelLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	panel.CanvasSize = UDim2.new(0, 0, 0, panelLayout.AbsoluteContentSize.Y + 12)
-end)
+local annClearButton = Instance.new("TextButton")
+annClearButton.Name = "AnnouncedClearButton"
+annClearButton.Text = "Clear"
+annClearButton.Position = UDim2.fromOffset(100, 0)
+annClearButton.Size = UDim2.fromOffset(76, 36)
+annClearButton.BackgroundColor3 = COLORS.surface
+annClearButton.BorderSizePixel = 0
+annClearButton.AutoButtonColor = false
+annClearButton.Font = Enum.Font.GothamBold
+annClearButton.TextSize = 14
+annClearButton.TextColor3 = COLORS.muted
+annClearButton.Parent = announcedPage
+
+local annClearCorner = Instance.new("UICorner")
+annClearCorner.CornerRadius = UDim.new(0, 9)
+annClearCorner.Parent = annClearButton
+
+local annClearStroke = Instance.new("UIStroke")
+annClearStroke.Color = Color3.fromRGB(80, 80, 94)
+annClearStroke.Thickness = 1
+annClearStroke.Transparency = 0.5
+annClearStroke.Parent = annClearButton
+
+-- Announced page: status + list
+local announcedStatus = Instance.new("TextLabel")
+announcedStatus.Text = "Listening for [JUNKYARD] announcements in chat…"
+announcedStatus.Position = UDim2.fromOffset(0, 44)
+announcedStatus.Size = UDim2.new(1, 0, 0, 16)
+announcedStatus.BackgroundTransparency = 1
+announcedStatus.Font = Enum.Font.Gotham
+announcedStatus.TextSize = 13
+announcedStatus.TextXAlignment = Enum.TextXAlignment.Left
+announcedStatus.TextTruncate = Enum.TextTruncate.AtEnd
+announcedStatus.TextColor3 = COLORS.muted
+announcedStatus.Parent = announcedPage
+
+local announcedPanel = createPanel(announcedPage)
 
 -- State
-local scanned = {}          -- array of { display = string, full = string }
+local scanned = {}
 local scanBusy = false
 local buildToken = 0
 local selectedIndex = nil
 local rowButtons = {}
 
+local announced = {}
+local announcedUnread = false
+local lastRawText = nil
+local lastRawAt = 0
+local activeTab = "models"
+
 -- Functions
-local function setStatus(text, color)
-	statusLabel.Text = text
-	statusLabel.TextColor3 = color or COLORS.muted
+local function setModelsStatus(text, color)
+	modelsStatus.Text = text
+	modelsStatus.TextColor3 = color or COLORS.muted
+end
+
+local function setAnnouncedStatus(text, color)
+	announcedStatus.Text = text
+	announcedStatus.TextColor3 = color or COLORS.muted
+end
+
+local function updateAnnouncedTabLabel()
+	announcedTab.Text = (announcedUnread and "• " or "") .. "Announced (" .. #announced .. ")"
 end
 
 local function updateTeleportState()
@@ -255,7 +398,7 @@ local function clearRows()
 	selectedIndex = nil
 	updateTeleportState()
 
-	for _, child in ipairs(panel:GetChildren()) do
+	for _, child in ipairs(modelsPanel:GetChildren()) do
 		if child:IsA("TextButton") or child:IsA("TextLabel") then
 			child:Destroy()
 		end
@@ -273,7 +416,7 @@ local function showEmpty(text)
 	label.TextWrapped = true
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Text = text
-	label.Parent = panel
+	label.Parent = modelsPanel
 end
 
 local function selectRow(index)
@@ -293,7 +436,7 @@ local function selectRow(index)
 
 	local record = scanned[index]
 	if record then
-		setStatus("Selected: " .. record.display .. " — press Teleport.")
+		setModelsStatus("Selected: " .. record.display .. " — press Teleport.")
 	end
 end
 
@@ -321,7 +464,7 @@ local function buildRows(records)
 		row.TextXAlignment = Enum.TextXAlignment.Left
 		row.TextTruncate = Enum.TextTruncate.AtEnd
 		row.Text = record.display
-		row.Parent = panel
+		row.Parent = modelsPanel
 
 		local corner = Instance.new("UICorner")
 		corner.CornerRadius = UDim.new(0, 8)
@@ -356,6 +499,132 @@ local function buildRows(records)
 			task.wait()
 		end
 	end
+end
+
+local function refreshAnnounced()
+	for _, child in ipairs(announcedPanel:GetChildren()) do
+		if child:IsA("Frame") or child:IsA("TextLabel") then
+			child:Destroy()
+		end
+	end
+
+	updateAnnouncedTabLabel()
+
+	if #announced == 0 then
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, 0, 0, 90)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.Gotham
+		label.TextSize = 14
+		label.TextColor3 = COLORS.muted
+		label.TextWrapped = true
+		label.TextYAlignment = Enum.TextYAlignment.Center
+		label.Text = "No announcements yet.\nWaiting for [JUNKYARD] messages in chat."
+		label.Parent = announcedPanel
+		return
+	end
+
+	for index, entry in ipairs(announced) do
+		local row = Instance.new("Frame")
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, 0, 0, 34)
+		row.BackgroundColor3 = COLORS.surface
+		row.BackgroundTransparency = 0.15
+		row.BorderSizePixel = 0
+		row.Parent = announcedPanel
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = row
+
+		local rarityLabel = Instance.new("TextLabel")
+		rarityLabel.Position = UDim2.fromOffset(12, 0)
+		rarityLabel.Size = UDim2.new(0, 96, 1, 0)
+		rarityLabel.BackgroundTransparency = 1
+		rarityLabel.Font = Enum.Font.GothamBold
+		rarityLabel.TextSize = 13
+		rarityLabel.TextXAlignment = Enum.TextXAlignment.Left
+		rarityLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		rarityLabel.TextColor3 = rarityColor(entry.rarity)
+		rarityLabel.Text = entry.rarity
+		rarityLabel.Parent = row
+
+		local infoLabel = Instance.new("TextLabel")
+		infoLabel.Position = UDim2.fromOffset(112, 0)
+		infoLabel.Size = UDim2.new(1, -124, 1, 0)
+		infoLabel.BackgroundTransparency = 1
+		infoLabel.Font = Enum.Font.Gotham
+		infoLabel.TextSize = 13
+		infoLabel.TextXAlignment = Enum.TextXAlignment.Left
+		infoLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		infoLabel.TextColor3 = COLORS.text
+		infoLabel.Text = string.format(
+			'"%s"  %s%%  $%s  %s',
+			entry.name,
+			entry.percent,
+			entry.price,
+			os.date("%H:%M", entry.time)
+		)
+		infoLabel.Parent = row
+	end
+end
+
+local function parseAnnouncement(text)
+	if not text:find("%[JUNKYARD%]") then
+		return nil
+	end
+
+	local name = text:match('"(.-)"')
+	if not name or name == "" then
+		return nil
+	end
+
+	local rarity = text:match('%[JUNKYARD%]%s*a?n?%s*(.-)%s*"')
+	local percent = text:match("%(([%d%.]+)%s*%%%)")
+	local price = text:match("%$%s*([%d,]+)")
+
+	return {
+		name = name,
+		rarity = rarity or "Unknown",
+		percent = percent or "?",
+		price = price or "?",
+		time = os.time(),
+	}
+end
+
+local function handleChatMessage(text)
+	if type(text) ~= "string" then
+		return
+	end
+
+	text = text:gsub("<[^>]->", "")
+	text = text:gsub("^%s+", ""):gsub("%s+$", "")
+
+	if text == "" then
+		return
+	end
+
+	local now = os.clock()
+	if text == lastRawText and (now - lastRawAt) < 2 then
+		return
+	end
+	lastRawText = text
+	lastRawAt = now
+
+	local entry = parseAnnouncement(text)
+	if not entry then
+		return
+	end
+
+	if activeTab ~= "announced" then
+		announcedUnread = true
+	end
+
+	table.insert(announced, 1, entry)
+	refreshAnnounced()
+	setAnnouncedStatus(
+		string.format("%s %s - %s%% - $%s", entry.rarity, entry.name, entry.percent, entry.price)
+	)
 end
 
 local function showTextOverlay(text)
@@ -476,7 +745,7 @@ local function doTeleport()
 	local record = index and scanned[index]
 
 	if not record then
-		setStatus("Select a model first.")
+		setModelsStatus("Select a model first.")
 		return
 	end
 
@@ -485,14 +754,14 @@ local function doTeleport()
 	if target then
 		local cf = getTeleportCFrame(target)
 		if not cf then
-			setStatus("Can't find a position for " .. record.display .. ".")
+			setModelsStatus("Can't find a position for " .. record.display .. ".")
 			return
 		end
 		if not moveCharacter(cf) then
-			setStatus("Your character isn't ready yet — try again.")
+			setModelsStatus("Your character isn't ready yet — try again.")
 			return
 		end
-		setStatus("Teleported to " .. record.display .. ".", COLORS.text)
+		setModelsStatus("Teleported to " .. record.display .. ".", COLORS.text)
 		minimizeWindow()
 		return
 	end
@@ -502,7 +771,7 @@ local function doTeleport()
 		and (deepest:IsA("Model") or deepest:IsA("BasePart")) then
 		local cf = getTeleportCFrame(deepest)
 		if cf and moveCharacter(cf) then
-			setStatus("Not loaded yet — moved near " .. deepest.Name .. ". Retrying…")
+			setModelsStatus("Not loaded yet — moved near " .. deepest.Name .. ". Retrying…")
 			minimizeWindow()
 
 			local token = buildToken
@@ -515,7 +784,7 @@ local function doTeleport()
 				if loaded then
 					local newCf = getTeleportCFrame(loaded)
 					if newCf and moveCharacter(newCf) then
-						setStatus("Teleported to " .. record.display .. ".", COLORS.text)
+						setModelsStatus("Teleported to " .. record.display .. ".", COLORS.text)
 					end
 				end
 			end)
@@ -523,7 +792,7 @@ local function doTeleport()
 		end
 	end
 
-	setStatus("That model isn't loaded on your client. Get closer, then Scan again.")
+	setModelsStatus("That model isn't loaded on your client. Get closer, then Scan again.")
 end
 
 local function doScan()
@@ -533,7 +802,7 @@ local function doScan()
 
 	scanBusy = true
 	scanButton.Text = "Scanning…"
-	setStatus("Scanning the server…")
+	setModelsStatus("Scanning the server…")
 
 	local remote = ReplicatedStorage:FindFirstChild("MapScanRequest")
 	local result = nil
@@ -576,18 +845,41 @@ local function doScan()
 	scanButton.Text = "Scan"
 
 	if #scanned == 0 then
-		setStatus("No models found.")
+		setModelsStatus("No models found.")
 		showEmpty("No models found.")
 		return
 	end
 
 	if source == "server" then
-		setStatus(#scanned .. " models from the server — pick one, then Teleport.")
+		setModelsStatus(#scanned .. " models from the server — pick one, then Teleport.")
 	else
-		setStatus(#scanned .. " models (local only) — add the server Script for the full map.")
+		setModelsStatus(#scanned .. " models (local only) — add the server Script for the full map.")
 	end
 
 	buildRows(scanned)
+end
+
+local function setTab(tab)
+	activeTab = tab
+	local modelsActive = tab == "models"
+
+	modelsPage.Visible = modelsActive
+	announcedPage.Visible = not modelsActive
+
+	if modelsActive then
+		modelsTab.BackgroundColor3 = COLORS.accent
+		modelsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+		announcedTab.BackgroundColor3 = COLORS.surface
+		announcedTab.TextColor3 = COLORS.muted
+	else
+		modelsTab.BackgroundColor3 = COLORS.surface
+		modelsTab.TextColor3 = COLORS.muted
+		announcedTab.BackgroundColor3 = COLORS.accent
+		announcedTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+		announcedUnread = false
+		updateAnnouncedTabLabel()
+		refreshAnnounced()
+	end
 end
 
 -- Hover styles
@@ -617,6 +909,48 @@ copyButton.MouseLeave:Connect(function()
 	copyButton.BackgroundColor3 = COLORS.surface
 end)
 
+annCopyButton.MouseEnter:Connect(function()
+	annCopyButton.BackgroundColor3 = COLORS.surfaceHover
+end)
+
+annCopyButton.MouseLeave:Connect(function()
+	annCopyButton.BackgroundColor3 = COLORS.surface
+end)
+
+annClearButton.MouseEnter:Connect(function()
+	annClearButton.BackgroundColor3 = COLORS.surfaceHover
+	annClearButton.TextColor3 = COLORS.text
+end)
+
+annClearButton.MouseLeave:Connect(function()
+	annClearButton.BackgroundColor3 = COLORS.surface
+	annClearButton.TextColor3 = COLORS.muted
+end)
+
+modelsTab.MouseEnter:Connect(function()
+	if activeTab ~= "models" then
+		modelsTab.BackgroundColor3 = COLORS.surfaceHover
+	end
+end)
+
+modelsTab.MouseLeave:Connect(function()
+	if activeTab ~= "models" then
+		modelsTab.BackgroundColor3 = COLORS.surface
+	end
+end)
+
+announcedTab.MouseEnter:Connect(function()
+	if activeTab ~= "announced" then
+		announcedTab.BackgroundColor3 = COLORS.surfaceHover
+	end
+end)
+
+announcedTab.MouseLeave:Connect(function()
+	if activeTab ~= "announced" then
+		announcedTab.BackgroundColor3 = COLORS.surface
+	end
+end)
+
 restoreButton.MouseEnter:Connect(function()
 	restoreButton.BackgroundColor3 = COLORS.accentHover
 end)
@@ -638,6 +972,14 @@ closeButton.MouseLeave:Connect(function()
 end)
 
 -- Events
+modelsTab.MouseButton1Click:Connect(function()
+	setTab("models")
+end)
+
+announcedTab.MouseButton1Click:Connect(function()
+	setTab("announced")
+end)
+
 scanButton.MouseButton1Click:Connect(doScan)
 teleportButton.MouseButton1Click:Connect(doTeleport)
 restoreButton.MouseButton1Click:Connect(restoreWindow)
@@ -667,13 +1009,87 @@ copyButton.MouseButton1Click:Connect(function()
 	end
 end)
 
+annCopyButton.MouseButton1Click:Connect(function()
+	if #announced == 0 then
+		return
+	end
+
+	local lines = {}
+	for _, entry in ipairs(announced) do
+		table.insert(
+			lines,
+			string.format('%s "%s" (%s%%) - $%s', entry.rarity, entry.name, entry.percent, entry.price)
+		)
+	end
+
+	local text = table.concat(lines, "\n")
+	local ok = pcall(function()
+		setclipboard(text)
+	end)
+
+	if ok then
+		annCopyButton.Text = "Copied"
+		task.delay(1.2, function()
+			annCopyButton.Text = "Copy all"
+		end)
+	else
+		showTextOverlay(text)
+	end
+end)
+
+annClearButton.MouseButton1Click:Connect(function()
+	announced = {}
+	announcedUnread = false
+	refreshAnnounced()
+	setAnnouncedStatus("Cleared. Listening for [JUNKYARD] announcements…")
+end)
+
 closeButton.MouseButton1Click:Connect(function()
 	gui:Destroy()
 	script:Disable()
 end)
 
+-- Chat capture
+TextChatService.MessageReceived:Connect(function(message)
+	if message and message.Text then
+		handleChatMessage(message.Text)
+	end
+end)
+
+local previousIncoming = TextChatService.OnIncomingMessage
+TextChatService.OnIncomingMessage = function(message)
+	if message and message.Text then
+		handleChatMessage(message.Text)
+	end
+	if previousIncoming then
+		return previousIncoming(message)
+	end
+	return nil
+end
+
+task.spawn(function()
+	local legacy = ReplicatedStorage:WaitForChild("DefaultChatSystemChatEvents", 15)
+	if not legacy then
+		return
+	end
+
+	local onMessage = legacy:WaitForChild("OnMessageDoneFiltering", 5)
+	if not onMessage or not onMessage:IsA("RemoteEvent") then
+		return
+	end
+
+	onMessage.OnClientEvent:Connect(function(data)
+		if type(data) == "table" and type(data.Message) == "string" then
+			handleChatMessage(data.Message)
+		end
+	end)
+end)
+
 -- Initial state
 updateTeleportState()
-setStatus("Press Scan to load every model in the server.")
+setModelsStatus("Press Scan to load every model in the server.")
+setAnnouncedStatus("Listening for [JUNKYARD] announcements in chat…")
 showEmpty("Nothing here yet.\nPress Scan to load the whole server.")
+refreshAnnounced()
+setTab("models")
 gui.Parent = playerGui
