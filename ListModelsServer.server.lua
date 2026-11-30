@@ -1,24 +1,21 @@
-print("[Probe2] loading")
+-- Job Loop v10 · clean rebuild, fast 3+3 docking lanes
+print("[JobLoop] loading v10")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
-local RFirst = game:GetService("ReplicatedFirst")
 local CS = game:GetService("CollectionService")
 local UIS = game:GetService("UserInputService")
-local SG = game:GetService("StarterGui")
-local SP = game:GetService("StarterPack")
-local WS = workspace
+local WS = game:GetService("Workspace")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
-local old = playerGui:FindFirstChild("Probe2Gui")
+local old = playerGui:FindFirstChild("JobLoopGui")
 if old then old:Destroy() end
 
-local Rem = RS:FindFirstChild("Remotes")
-local RF = Rem and Rem:FindFirstChild("Functions")
-local RE = Rem and Rem:FindFirstChild("Events")
-
+local PS = player:WaitForChild("PlayerScripts")
+local Modules = PS:FindFirstChild("Modules")
 local Shared = RS:FindFirstChild("Shared")
+
 local function req(p, n)
 	if not p then return nil end
 	local c = p:FindFirstChild(n)
@@ -27,187 +24,54 @@ local function req(p, n)
 	if ok and type(m) == "table" then return m end
 	return nil
 end
-local ShopMachines = req(Shared, "ShopMachines")
-local DetachedPart = req(Shared, "DetachedPart")
 
-local CHUNK_CHARS = 3200
-local MAX_PARTS = 8
-local W, H = 780, 600
+local ClientData    = req(Modules, "ClientData")
+local PartCondition = req(Shared, "PartCondition")
+local CarAssembly   = req(Shared, "CarAssembly")
+local ShopMachines  = req(Shared, "ShopMachines")
+local DetachedPart  = req(Shared, "DetachedPart")
 
-local C = {
-	bg = Color3.fromRGB(20, 20, 25), header = Color3.fromRGB(34, 34, 40),
-	surface = Color3.fromRGB(46, 46, 55), hover = Color3.fromRGB(62, 62, 74),
-	text = Color3.fromRGB(236, 236, 242), muted = Color3.fromRGB(150, 150, 162),
-	accent = Color3.fromRGB(96, 126, 255), ok = Color3.fromRGB(90, 220, 130),
-	bad = Color3.fromRGB(225, 70, 70), line = Color3.fromRGB(66, 66, 78),
+local Rem = RS:FindFirstChild("Remotes")
+local RF = Rem and Rem:FindFirstChild("Functions")
+local RE = Rem and Rem:FindFirstChild("Events")
+
+-- ================= config =================
+local DIRECT_BUY = true
+local LANES = { Rust = 3, Wear = 3, Charge = 2 }
+local FIRE_EVERY = 0.25
+local PART_TIMEOUT = 14
+local POLL = 0.1
+local IDLE_GRACE = 15
+
+local PRIO_PRESETS = {
+	{ "Rust", "Wear" },
+	{ "Wear", "Rust" },
 }
+local prioIdx = 1
+local FACTOR_PRIORITY = PRIO_PRESETS[1]
 
-local running = true
+local gui = nil
+local state = { auto = true, busy = false, action = "starting", job = nil }
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "Probe2Gui"
-gui.ResetOnSpawn = false
-
-local win = Instance.new("Frame")
-win.Position = UDim2.new(0, 30, 0, 50)
-win.Size = UDim2.fromOffset(W, H)
-win.BackgroundColor3 = C.bg
-win.BorderSizePixel = 0
-win.Active = true
-win.Parent = gui
-Instance.new("UICorner", win).CornerRadius = UDim.new(0, 12)
-local grad = Instance.new("UIGradient", win)
-grad.Color = ColorSequence.new(Color3.fromRGB(24, 24, 30), Color3.fromRGB(14, 14, 18))
-grad.Rotation = 90
-local stroke = Instance.new("UIStroke", win)
-stroke.Color = C.line
-stroke.Thickness = 1
-stroke.Transparency = 0.35
-
-local head = Instance.new("Frame")
-head.Size = UDim2.new(1, 0, 0, 30)
-head.BackgroundColor3 = C.header
-head.BorderSizePixel = 0
-head.Active = true
-head.Parent = win
-Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
-local headCover = Instance.new("Frame")
-headCover.Position = UDim2.new(0, 0, 1, -12)
-headCover.Size = UDim2.new(1, 0, 0, 12)
-headCover.BackgroundColor3 = C.header
-headCover.BorderSizePixel = 0
-headCover.Parent = head
-
-local title = Instance.new("TextLabel")
-title.Text = "Probe2"
-title.Position = UDim2.fromOffset(12, 0)
-title.Size = UDim2.fromOffset(100, 30)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.GothamBold
-title.TextSize = 13
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextColor3 = C.text
-title.Parent = head
-
-local status = Instance.new("TextLabel")
-status.Text = "idle"
-status.Position = UDim2.fromOffset(110, 0)
-status.Size = UDim2.new(1, -230, 1, 0)
-status.BackgroundTransparency = 1
-status.Font = Enum.Font.Gotham
-status.TextSize = 10
-status.TextXAlignment = Enum.TextXAlignment.Left
-status.TextTruncate = Enum.TextTruncate.AtEnd
-status.TextColor3 = C.muted
-status.Parent = head
-
-local function setStatus(text, color)
-	if not running then return end
-	status.Text = tostring(text):sub(1, 110)
-	status.TextColor3 = color or C.muted
-	print("[Probe2] " .. tostring(text))
+local logLines, LOG_MAX = {}, 300
+local function log(msg)
+	logLines[#logLines + 1] = ("%s %s"):format(os.date("%H:%M:%S"), tostring(msg))
+	if #logLines > LOG_MAX then table.remove(logLines, 1) end
 end
 
-local function makeButton(text, x, y, w, color)
-	local b = Instance.new("TextButton")
-	b.Text = text
-	b.Position = UDim2.fromOffset(x, y)
-	b.Size = UDim2.fromOffset(w, 24)
-	b.BackgroundColor3 = color or C.surface
-	b.BorderSizePixel = 0
-	b.AutoButtonColor = false
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 10
-	b.TextColor3 = C.text
-	b.Parent = win
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-	b.MouseEnter:Connect(function() b.BackgroundColor3 = C.hover end)
-	b.MouseLeave:Connect(function() b.BackgroundColor3 = color or C.surface end)
-	return b
+local invalidateData = function() end
+
+local function call(name, ...)
+	if not RF then return false, "no Functions" end
+	local f = RF:FindFirstChild(name)
+	if not f then return false, "no remote " .. name end
+	local a = table.pack(...)
+	local ok, r1, r2 = pcall(function() return f:InvokeServer(table.unpack(a, 1, a.n)) end)
+	invalidateData()
+	if not ok then return false, tostring(r1) end
+	return r1, r2
 end
 
-local copyBtn = makeButton("Copy", 10, 36, 80, C.accent)
-local reloadBtn = makeButton("Refresh", 94, 36, 80)
-local stopBtn = makeButton("TERMINATE", W - 110, 36, 100, Color3.fromRGB(120, 40, 40))
-
-local listFrame = Instance.new("ScrollingFrame")
-listFrame.Position = UDim2.fromOffset(10, 68)
-listFrame.Size = UDim2.fromOffset(170, H - 210)
-listFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
-listFrame.BorderSizePixel = 0
-listFrame.ScrollBarThickness = 4
-listFrame.CanvasSize = UDim2.new()
-listFrame.Parent = win
-Instance.new("UICorner", listFrame).CornerRadius = UDim.new(0, 8)
-local lpad = Instance.new("UIPadding", listFrame)
-lpad.PaddingTop = UDim.new(0, 6)
-lpad.PaddingLeft = UDim.new(0, 6)
-local llayout = Instance.new("UIListLayout", listFrame)
-llayout.Padding = UDim.new(0, 3)
-llayout.SortOrder = Enum.SortOrder.LayoutOrder
-llayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	listFrame.CanvasSize = UDim2.new(0, 0, 0, llayout.AbsoluteContentSize.Y + 12)
-end)
-
-local viewerFrame = Instance.new("ScrollingFrame")
-viewerFrame.Position = UDim2.fromOffset(186, 68)
-viewerFrame.Size = UDim2.fromOffset(W - 196, H - 210)
-viewerFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
-viewerFrame.BorderSizePixel = 0
-viewerFrame.ScrollBarThickness = 4
-viewerFrame.CanvasSize = UDim2.new()
-viewerFrame.Parent = win
-Instance.new("UICorner", viewerFrame).CornerRadius = UDim.new(0, 8)
-local vpad = Instance.new("UIPadding", viewerFrame)
-vpad.PaddingTop = UDim.new(0, 6)
-vpad.PaddingLeft = UDim.new(0, 8)
-
-local viewer = Instance.new("TextLabel")
-viewer.Size = UDim2.new(1, 0, 0, 0)
-viewer.AutomaticSize = Enum.AutomaticSize.Y
-viewer.BackgroundTransparency = 1
-viewer.Font = Enum.Font.Code
-viewer.TextSize = 10
-viewer.TextXAlignment = Enum.TextXAlignment.Left
-viewer.TextYAlignment = Enum.TextYAlignment.Top
-viewer.TextWrapped = true
-viewer.TextColor3 = C.text
-viewer.Text = "pick a target"
-viewer.Parent = viewerFrame
-viewer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-	viewerFrame.CanvasSize = UDim2.new(0, 0, 0, viewer.AbsoluteSize.Y + 14)
-end)
-
-local hint = Instance.new("TextLabel")
-hint.Position = UDim2.fromOffset(10, H - 78)
-hint.Size = UDim2.fromOffset(W - 20, 24)
-hint.BackgroundTransparency = 1
-hint.Font = Enum.Font.Code
-hint.TextSize = 10
-hint.TextXAlignment = Enum.TextXAlignment.Left
-hint.TextTruncate = Enum.TextTruncate.AtEnd
-hint.TextColor3 = C.muted
-hint.Text = "dock test results appear here"
-hint.Parent = win
-
-local testBtns = {}
-for i, spec in ipairs({
-	{ "Pivot", 10 }, { "Pin", 126 }, { "Touch", 242 }, { "Detach sample", 358 },
-}) do
-	testBtns[spec[1]] = makeButton(spec[1], spec[2], H - 134, i == 4 and 140 or 110)
-end
-makeButton("Unpin all", 10, H - 106, 110)
-makeButton("Charge test", 126, H - 106, 110)
-
-local partButtons = {}
-for i = 1, MAX_PARTS do
-	local b = makeButton("P" .. i, 10 + (i - 1) * 93, H - 48, 88)
-	b.TextColor3 = Color3.fromRGB(80, 80, 90)
-	b.BackgroundColor3 = Color3.fromRGB(34, 34, 40)
-	partButtons[i] = b
-end
-
--- ================= helpers =================
 local function fire(name, ...)
 	if not RE then return false end
 	local e = RE:FindFirstChild(name)
@@ -217,200 +81,270 @@ local function fire(name, ...)
 	return true
 end
 
-local function call(name, ...)
-	if not RF then return false, "no Functions" end
-	local f = RF:FindFirstChild(name)
-	if not f then return false, "no " .. name end
-	local a = table.pack(...)
-	local ok, r1, r2 = pcall(function() return f:InvokeServer(table.unpack(a, 1, a.n)) end)
-	if not ok then return false, tostring(r1) end
-	return r1, r2
+-- ================= data =================
+local function field(t, name, default)
+	if type(t) ~= "table" then return default end
+	local ok, v = pcall(function() return t[name] end)
+	if ok and v ~= nil then return v end
+	return default
 end
 
-local function arr(t, max)
+local function safeGet(t, k)
+	if type(t) ~= "table" then return nil, false end
+	local ok, v = pcall(function() return t[k] end)
+	if not ok then return nil, false end
+	return v, true
+end
+
+local function arrItems(t, max)
+	max = max or 200
 	local out = {}
 	if type(t) ~= "table" then return out end
 	local okLen, n = pcall(function() return #t end)
-	local limit = (okLen and tonumber(n)) or 0
-	for i = 1, (max or 60) do
+	if not okLen or type(n) ~= "number" then n = 0 end
+	local limit = math.min(math.max(n or 0, 0), max)
+	for i = 1, limit do
 		local ok, v = pcall(function() return t[i] end)
-		if ok and v ~= nil then
-			out[#out + 1] = v
-			if i > limit then limit = i end
-		elseif i > limit and i > 3 then
-			break
-		end
+		if ok and v ~= nil then out[#out + 1] = v end
+	end
+	for i = limit + 1, math.min(limit + 8, max) do
+		local ok, v = pcall(function() return t[i] end)
+		if ok and v ~= nil then out[#out + 1] = v else break end
 	end
 	return out
 end
 
-local function g(t, k)
-	if type(t) ~= "table" then return nil end
-	local ok, v = pcall(function() return t[k] end)
-	if ok then return v end
-	return nil
-end
-
-local function splitLines(src)
-	local out = {}
-	for line in (src .. "\n"):gmatch("([^\n]*)\n") do out[#out + 1] = line end
-	return out
-end
-
-local function readSource(o)
-	if type(decompile) ~= "function" then return nil end
-	local ok, src = pcall(decompile, o)
-	if ok and type(src) == "string" and #src > 0 then return src end
-	if type(getscriptbytecode) == "function" then
-		local ok2, bc = pcall(getscriptbytecode, o)
-		if ok2 and bc then
-			local ok3, s2 = pcall(decompile, bc)
-			if ok3 and type(s2) == "string" and #s2 > 0 then return s2 end
-		end
+local function untilOrTimeout(fn, secs)
+	local t0 = os.clock()
+	while os.clock() - t0 < secs do
+		local ok, r = pcall(fn)
+		if ok and r then return true end
+		task.wait(0.08)
 	end
-	return nil
+	local ok, r = pcall(fn)
+	return ok and r == true
 end
 
-local scriptList, scanned = nil, false
-local function ensureScripts()
-	if scanned then return end
-	scanned = true
-	local count, okCount = 0, 0
-	scriptList = {}
-	local roots = {
-		player:FindFirstChild("PlayerScripts"), RS, RFirst, SG, SP, playerGui, WS,
-	}
-	setStatus("scanning all client roots...", C.accent)
-	for _, root in ipairs(roots) do
-		if root then
-			local ok, list = pcall(function() return root:GetDescendants() end)
-			if ok then
-				for _, o in ipairs(list) do
-					if (o:IsA("ModuleScript") or o:IsA("LocalScript") or o:IsA("Script")) and count < 400 then
-						count = count + 1
-						local src = readSource(o)
-						if src then okCount = okCount + 1 end
-						scriptList[#scriptList + 1] = {
-							full = o:GetFullName(), name = o.Name,
-							class = o.ClassName, src = src,
-						}
-						if count % 10 == 0 then task.wait() end
-					end
-				end
-			end
-		end
-	end
-	setStatus(("scanned %d scripts (%d readable)"):format(count, okCount), okCount > 0 and C.ok or C.bad)
-end
+local dataCache = { at = 0, data = nil }
+invalidateData = function() dataCache.at = 0; dataCache.data = nil end
 
-local function multiSource(pat, max)
-	ensureScripts()
-	local out = {}
-	for _, e in ipairs(scriptList) do
-		local hay = (e.name .. " " .. e.full):lower()
-		if hay:find(pat, 1, true) and #out < (max or 3) then
-			out[#out + 1] = "===== " .. e.full .. " =====\n" .. (e.src or "<decompile failed>")
-		end
+local function rawData()
+	local now = os.clock()
+	if dataCache.data and now - dataCache.at < 0.5 then return dataCache.data end
+	local d = nil
+	if ClientData and ClientData.Get then
+		local ok, r = pcall(ClientData.Get, true)
+		if ok and type(r) == "table" then d = r end
 	end
-	return #out > 0 and table.concat(out, "\n\n") or ("no script matching '" .. pat .. "'")
-end
-
-local function searchAll(words, ctx, maxBlocks)
-	ensureScripts()
-	local out = {}
-	for _, e in ipairs(scriptList) do
-		if e.src and #out < maxBlocks then
-			local lines = splitLines(e.src)
-			local hits = {}
-			for i, line in ipairs(lines) do
-				local low = line:lower()
-				for _, w in ipairs(words) do
-					if low:find(w:lower(), 1, true) then hits[i] = true break end
-				end
-			end
-			local lastEnd = 0
-			for i = 1, #lines do
-				if hits[i] and #out < maxBlocks then
-					local a = math.max(1, i - ctx)
-					local b = math.min(#lines, i + ctx)
-					if a > lastEnd then
-						out[#out + 1] = "===== " .. e.full .. " :: " .. i .. " ====="
-						for j = a, b do out[#out + 1] = ("%4d| %s"):format(j, lines[j]) end
-						out[#out + 1] = ""
-						lastEnd = b
-					end
-				end
-			end
-		end
-	end
-	return #out > 0 and table.concat(out, "\n") or "no matches"
-end
-
-local FIELDS = {
-	"Id", "UUID", "Uuid", "ItemId", "PartId", "SKU", "Sku", "SkuId",
-	"Category", "EngineCategory", "Class", "Type", "Damage", "Rust", "Condition",
-	"IsComplete", "Target", "Payment", "DisplayName", "Name", "ItemName",
-	"Count", "Quantity", "Vehicle", "Metadata", "EngineId",
-}
-local function inlineDump(v)
-	if type(v) ~= "table" then return tostring(v) end
-	local bits = {}
-	for _, k in ipairs(FIELDS) do
-		local x = g(v, k)
-		if x ~= nil then
-			local s = tostring(x)
-			if #s > 40 then s = s:sub(1, 37) .. "..." end
-			bits[#bits + 1] = k .. "=" .. s
-		end
-	end
-	if #bits == 0 then return "{?}" end
-	return "{" .. table.concat(bits, ", ") .. "}"
-end
-
-local function getData()
-	local mods = player:FindFirstChild("PlayerScripts")
-	mods = mods and mods:FindFirstChild("Modules")
-	local cd = mods and mods:FindFirstChild("ClientData")
-	if not cd then return nil, "ClientData missing" end
-	local ok, mod = pcall(require, cd)
-	if not ok or type(mod) ~= "table" or type(mod.Get) ~= "function" then
-		return nil, "require failed: " .. tostring(mod)
-	end
-	local ok2, d = pcall(mod.Get, true)
-	if not ok2 then return nil, "Get failed: " .. tostring(d) end
+	dataCache.data, dataCache.at = d, now
 	return d
 end
 
-local function dataText()
-	local d, err = getData()
-	if not d then return tostring(err) end
-	local out = {}
-	for _, key in ipairs({ "Inventory", "PendingDeliveries", "CustomerJobs" }) do
-		local v = g(d, key)
-		local items = arr(v, 40)
-		out[#out + 1] = ("===== %s (%d entries) ====="):format(key, #items)
-		for i, item in ipairs(items) do
-			if i > 14 then out[#out + 1] = "  ..."; break end
-			out[#out + 1] = ("  [%d] %s"):format(i, inlineDump(item))
-		end
-		if type(v) == "table" then
-			for _, sub in ipairs({ "ActiveJobs", "Offers", "Tasks", "Parts", "Items", "RequiredParts", "ChassisParts" }) do
-				local sa = arr(g(v, sub), 12)
-				if #sa > 0 then
-					out[#out + 1] = ("  %s = %d:"):format(sub, #sa)
-					for i, s in ipairs(sa) do
-						if i > 5 then break end
-						out[#out + 1] = "    " .. inlineDump(s)
-					end
-				end
-			end
-		end
-		out[#out + 1] = ""
-	end
-	return table.concat(out, "\n")
+local function freshPlayerData()
+	local ok, d = call("GetPlayerData")
+	if ok and type(d) == "table" then return d end
+	return nil
 end
 
--- ================= machine / loose helpers =================
+local invCache = { at = 0, items = nil }
+local function invalidateInventory() invCache.at = 0; invCache.items = nil end
+
+local function getInventory(force)
+	local now = os.clock()
+	if not force and invCache.items and now - invCache.at < 2 then return invCache.items end
+	local d = force and freshPlayerData() or nil
+	if not d then d = rawData() end
+	local items = d and arrItems(field(d, "Inventory", nil), 200) or {}
+	invCache.items, invCache.at = items, now
+	return items
+end
+
+local function getCJ()
+	local d = rawData()
+	if not d then return nil end
+	local cj = field(d, "CustomerJobs", nil)
+	return type(cj) == "table" and cj or nil
+end
+
+local function getActiveJob(cj)
+	for _, j in ipairs(arrItems(field(cj, "ActiveJobs", nil), 8)) do
+		if type(j) == "table" and field(j, "Id", nil) ~= nil then return j end
+	end
+	return nil
+end
+
+local function getOffers(cj)
+	local out = {}
+	for _, o in ipairs(arrItems(field(cj, "Offers", nil), 32)) do
+		if type(o) == "table" and field(o, "Id", nil) ~= nil then out[#out + 1] = o end
+	end
+	return out
+end
+
+local function getTasks(job)
+	return arrItems(field(job, "Tasks", nil), 64)
+end
+
+-- ================= item helpers =================
+local CAT_ALIAS = {
+	Engine = "Block", EngineBlock = "Block", Motor = "Block",
+	Intake = "IntakeManifold", Exhaust = "ExhaustManifold",
+	Valve = "ValveCover", Wire = "Wiring", Harness = "Wiring",
+	Gearbox = "Transmission", Computer = "ECU",
+}
+local KNOWN_CATS = {
+	Wiring = true, IntakeManifold = true, ExhaustManifold = true,
+	ValveCover = true, Block = true, EngineBlock = true, Radiator = true,
+	Transmission = true, Battery = true, ECU = true,
+}
+
+local function canonCat(c)
+	if type(c) ~= "string" or c == "" then return nil end
+	c = c:gsub("[%s_]+", "")
+	c = (c:gsub("^%l", string.upper))
+	return CAT_ALIAS[c] or c
+end
+
+local function catFromId(id)
+	if type(id) ~= "string" then return nil end
+	local segs = {}
+	for seg in id:gmatch("[^%-]+") do segs[#segs + 1] = seg end
+	for i = #segs, 1, -1 do
+		local raw = segs[i]
+		local c = canonCat(raw)
+		if c and (KNOWN_CATS[raw] or KNOWN_CATS[c]) then return c end
+	end
+	return nil
+end
+
+local function itemCategory(item)
+	local c = catFromId(safeGet(item, "ItemId"))
+	if c then return c end
+	local md = safeGet(item, "Metadata")
+	for _, k in ipairs({ "Category", "EngineCategory", "Class", "Type" }) do
+		c = canonCat(safeGet(md, k)) or canonCat(safeGet(item, k))
+		if c and KNOWN_CATS[c] then return c end
+	end
+	return nil
+end
+
+local function itemDamage(item)
+	local md = safeGet(item, "Metadata")
+	local d = safeGet(md, "Damage") or safeGet(item, "Damage") or safeGet(md, "Condition")
+	if type(d) == "number" then return d end
+	local id = safeGet(item, "ItemId")
+	if type(id) == "string" then
+		local q = id:match("([^%-]+)$")
+		if q then
+			q = q:lower()
+			if q:find("scrap") or q:find("broken") or q:find("damaged") then return 10 end
+			if q:find("used") or q:find("worn") then return 55 end
+		end
+	end
+	return 100
+end
+
+local function itemEngine(item)
+	local md = safeGet(item, "Metadata")
+	local e = safeGet(md, "EngineId") or safeGet(md, "Engine") or safeGet(item, "EngineId")
+	if typeof(e) == "string" then return e end
+	local lo = safeGet(md, "Loadout")
+	if type(lo) == "table" then
+		e = safeGet(lo, "EngineId")
+		if typeof(e) == "string" then return e end
+	end
+	return nil
+end
+
+local function itemUUID(item)
+	local md = safeGet(item, "Metadata")
+	for _, k in ipairs({ "UUID", "Uuid", "uuid", "Guid", "GUID", "Id" }) do
+		local v = safeGet(item, k) or safeGet(md, k)
+		if typeof(v) == "string" and v ~= "" then return v end
+	end
+	return nil
+end
+
+local function engineScore(item, engineId)
+	if not engineId then return 1 end
+	local e = itemEngine(item)
+	if e == engineId then return 2 end
+	if e == nil then return 1 end
+	return 0
+end
+
+local function isScrapped(cat, dmg)
+	if cat == "Battery" then return false end
+	if PartCondition and PartCondition.IsScrapped then
+		local ok, r = pcall(PartCondition.IsScrapped, cat, dmg)
+		if ok then return r end
+	end
+	return (dmg or 100) < 15
+end
+
+local function countCat(items, cat)
+	local n = 0
+	for _, it in ipairs(items) do if itemCategory(it) == cat then n = n + 1 end end
+	return n
+end
+
+local function vehicleName(j)
+	local v = field(j, "Vehicle", nil)
+	if type(v) ~= "table" then return "?" end
+	return field(v, "DisplayName", nil) or field(v, "Id", nil) or "?"
+end
+
+local function shortest(n)
+	n = tonumber(n) or 0
+	if n >= 3600 then return ("%dh%02dm"):format(math.floor(n / 3600), math.floor((n % 3600) / 60)) end
+	if n >= 60 then return ("%dm%02ds"):format(math.floor(n / 60), math.floor(n % 60)) end
+	return ("%ds"):format(math.floor(n))
+end
+
+local function jobEngineId(job)
+	local v = field(job, "Vehicle", nil)
+	if type(v) ~= "table" then return nil end
+	local md = field(v, "Metadata", nil)
+	if type(md) ~= "table" then return nil end
+	local lo = field(md, "Loadout", nil)
+	if type(lo) ~= "table" then return nil end
+	return field(lo, "EngineId", nil)
+end
+
+local missCache = { id = nil, at = 0, list = nil }
+local function missingParts(job)
+	if not (CarAssembly and CarAssembly.GetMissing) then return {} end
+	local v = field(job, "Vehicle", nil)
+	if type(v) ~= "table" then return {} end
+	local id = field(v, "Id", nil)
+	if missCache.id == id and os.clock() - missCache.at < 0.8 then return missCache.list end
+	local ok, m = pcall(CarAssembly.GetMissing, id, field(v, "Metadata", nil))
+	local list = (ok and type(m) == "table") and arrItems(m, 32) or {}
+	missCache.id, missCache.at, missCache.list = id, os.clock(), list
+	return list
+end
+
+local function normCat(v)
+	if type(v) == "string" then return v end
+	if type(v) == "table" then
+		return field(v, "Name", nil) or field(v, "Category", nil) or field(v, "Class", nil)
+	end
+	return nil
+end
+
+-- ================= world =================
+local carCache = { id = nil, car = nil, at = 0 }
+local function findJobCar(jobId)
+	if carCache.id == jobId and carCache.car and carCache.car.Parent
+		and os.clock() - carCache.at < 2 then return carCache.car end
+	local found = nil
+	for _, m in ipairs(CS:GetTagged("CustomerJobCar")) do
+		if m:IsA("Model") and m:GetAttribute("CustomerJobId") == jobId then found = m break end
+	end
+	carCache.id, carCache.car, carCache.at = jobId, found, os.clock()
+	return found
+end
+
 local function machineModels()
 	local out = {}
 	local debris = WS:FindFirstChild("__DEBRIS")
@@ -431,371 +365,1218 @@ end
 local MACHINE_FOR = { Rust = "UltrasonicCleaner", Wear = "PartPolisher", Charge = "BatteryCharger" }
 local MACHINE_KEYS = { Rust = { "clean" }, Wear = { "polish" }, Charge = { "charg" } }
 
-local function machineForFactor(factor)
+local machineCache = { at = 0, by = {} }
+local function machinesByFactor()
+	if machineCache.by.Rust and os.clock() - machineCache.at < 10 then return machineCache.by end
 	local list = machineModels()
-	if ShopMachines and type(ShopMachines.FindByFactor) == "function" then
-		local ok, name = pcall(ShopMachines.FindByFactor, factor)
-		if ok and type(name) == "string" then
-			for _, m in ipairs(list) do if m.Name == name then return m end end
+	local by = {}
+	for _, factor in ipairs({ "Rust", "Wear", "Charge" }) do
+		local got = nil
+		if ShopMachines and type(ShopMachines.FindByFactor) == "function" then
+			local ok, name = pcall(ShopMachines.FindByFactor, factor)
+			if ok and type(name) == "string" then
+				for _, m in ipairs(list) do if m.Name == name then got = m break end end
+			end
 		end
-	end
-	local want = MACHINE_FOR[factor]
-	if want then
-		for _, m in ipairs(list) do if m.Name == want then return m end end
-	end
-	for _, m in ipairs(list) do
-		local okd, def = pcall(function() return ShopMachines and ShopMachines.Get and ShopMachines.Get(m.Name) end)
-		if okd and type(def) == "table" and def.Factor == factor then return m end
-	end
-	for _, m in ipairs(list) do
-		local ln = m.Name:lower()
-		for _, k in ipairs(MACHINE_KEYS[factor] or {}) do
-			if ln:find(k, 1, true) then return m end
+		if not got and MACHINE_FOR[factor] then
+			for _, m in ipairs(list) do if m.Name == MACHINE_FOR[factor] then got = m break end end
 		end
+		if not got then
+			for _, m in ipairs(list) do
+				local okd, def = pcall(function() return ShopMachines and ShopMachines.Get and ShopMachines.Get(m.Name) end)
+				if okd and type(def) == "table" and def.Factor == factor then got = m break end
+			end
+		end
+		if not got then
+			for _, m in ipairs(list) do
+				local ln = m.Name:lower()
+				for _, k in ipairs(MACHINE_KEYS[factor] or {}) do
+					if ln:find(k, 1, true) then got = m break end
+				end
+				if got then break end
+			end
+		end
+		by[factor] = got
 	end
-	return nil
+	machineCache.by, machineCache.at = by, os.clock()
+	return by
 end
 
-local function looseParts()
-	local out, seen = {}, {}
-	local function add(d, cat)
-		if seen[d] then return end
-		seen[d] = true
-		out[#out + 1] = {
-			inst = d, cat = cat,
-			dmg = tonumber(d:GetAttribute("Damage")) or 100,
-			rust = tonumber(d:GetAttribute("Rust")) or 0,
-		}
+local looseCache = { at = 0, list = nil }
+local epCache = { car = nil, at = 0, list = nil }
+
+local function topLoose(root, d, cat)
+	local top = d
+	local p = d.Parent
+	while p and p ~= root and p:IsDescendantOf(root) do
+		if p:GetAttribute("EngineCategory") == cat then top = p end
+		p = p.Parent
 	end
+	return top
+end
+
+local function collectLoose()
+	if looseCache.list and os.clock() - looseCache.at < 0.4 then return looseCache.list end
+	local out, seen = {}, {}
 	local debris = WS:FindFirstChild("__DEBRIS")
 	local loose = debris and debris:FindFirstChild("LooseParts")
+	local function consider(inst, cat, root)
+		if seen[inst] then return end
+		seen[inst] = true
+		local top = root and topLoose(root, inst, cat) or inst
+		out[#out + 1] = {
+			inst = top, cat = cat,
+			dmg = tonumber(top:GetAttribute("Damage")) or 100,
+			rust = tonumber(top:GetAttribute("Rust")) or 0,
+		}
+	end
 	if loose then
 		for _, root in ipairs(loose:GetChildren()) do
 			for _, d in ipairs(root:GetDescendants()) do
 				local cat = d:GetAttribute("EngineCategory")
-				if cat and (d:IsA("Model") or d:IsA("BasePart")) then add(d, cat) end
+				if cat and (d:IsA("Model") or d:IsA("BasePart")) then consider(d, cat, root) end
 			end
 		end
 	end
 	for _, d in ipairs(CS:GetTagged("DetachedEnginePart")) do
 		local cat = d:GetAttribute("EngineCategory")
-		if cat then add(d, cat) end
+		if cat then consider(d, cat, nil) end
 	end
+	looseCache.list, looseCache.at = out, os.clock()
 	return out
 end
 
-local function pickFor(factor)
-	for _, e in ipairs(looseParts()) do
-		if factor == "Charge" then
-			if e.cat == "Battery" and e.dmg < 100 then return e end
-		elseif e.cat ~= "Battery" then
-			if factor == "Rust" and e.rust > 0 then return e end
-			if factor == "Wear" and (100 - e.dmg - e.rust) > 0 then return e end
+local function invalidateLoose() looseCache.at = 0 end
+
+local function findDetached(cat)
+	for _, e in ipairs(collectLoose()) do if e.cat == cat then return e.inst end end
+	return nil
+end
+
+local function waitForLoose(cat, secs)
+	local t0 = os.clock()
+	while os.clock() - t0 < secs do
+		if findDetached(cat) then return true end
+		task.wait(0.1)
+	end
+	return false
+end
+
+local function topWithCat(car, d, cat)
+	local top = d
+	local p = d.Parent
+	while p and p ~= car and p:IsDescendantOf(car) do
+		if p:GetAttribute("EngineCategory") == cat then top = p end
+		p = p.Parent
+	end
+	return top
+end
+
+local function findInstalled(car, cat)
+	if not car then return nil end
+	for _, d in ipairs(car:GetDescendants()) do
+		if d:GetAttribute("EngineCategory") == cat and (d:IsA("Model") or d:IsA("BasePart")) then
+			return topWithCat(car, d, cat)
 		end
 	end
 	return nil
 end
 
-local function condStr(inst)
-	return ("dmg=%s rust=%s"):format(tostring(inst:GetAttribute("Damage")), tostring(inst:GetAttribute("Rust")))
-end
-
-local function isInside(m, inst)
-	if not (ShopMachines and ShopMachines.IsPartInside) then return "?" end
-	local ok, r = pcall(ShopMachines.IsPartInside, m, inst, 0)
-	return ok and tostring(r) or "err"
-end
-
-local function machineInfoText()
-	local out = {}
-	local sample = looseParts()[1]
-	out[#out + 1] = "ShopMachines loaded: " .. tostring(ShopMachines ~= nil)
-	out[#out + 1] = "DetachedPart loaded: " .. tostring(DetachedPart ~= nil)
-	out[#out + 1] = "sample loose: " .. (sample and (sample.cat .. " " .. condStr(sample.inst)) or "none")
-	out[#out + 1] = ""
-	for _, factor in ipairs({ "Rust", "Wear", "Charge" }) do
-		local m = machineForFactor(factor)
-		out[#out + 1] = ("===== %s → %s ====="):format(factor, m and m.Name or "MISSING")
-		if m then
-			out[#out + 1] = "  full: " .. m:GetFullName()
-			local okA, attrs = pcall(function() return m:GetAttributes() end)
-			if okA and type(attrs) == "table" then
-				local keys = {}
-				for k in pairs(attrs) do keys[#keys + 1] = tostring(k) end
-				table.sort(keys)
-				if #keys == 0 then out[#out + 1] = "  attrs: (none on model)"
-				else out[#out + 1] = "  attrs: " .. table.concat(keys, ", ") end
-			end
-			local ok1, mount1 = pcall(function() return ShopMachines.GetMount(m) end)
-			out[#out + 1] = "  GetMount(m): " .. inlineDump(mount1) .. (ok1 and "" or " [err]")
-			local ok2, mount2 = pcall(function() return ShopMachines.GetMount(m, sample and sample.inst or nil) end)
-			out[#out + 1] = "  GetMount(m,part): " .. inlineDump(mount2) .. (ok2 and "" or " [err]")
-			local ok3, vol = pcall(function() return ShopMachines.GetVolume(m) end)
-			out[#out + 1] = "  GetVolume(m): " .. inlineDump(vol) .. (ok3 and "" or " [err]")
-			if sample then
-				local ok4, piv = pcall(function() return ShopMachines.DockPivot(m, sample.inst) end)
-				out[#out + 1] = "  DockPivot(m,part): " .. tostring(piv) .. (ok4 and "" or " [err]")
-				out[#out + 1] = "  IsPartInside before: " .. isInside(m, sample.inst)
-			end
-		end
-		out[#out + 1] = ""
-	end
-	return table.concat(out, "\n")
-end
-
-local function detachSample()
-	local car
-	for _, m in ipairs(CS:GetTagged("CustomerJobCar")) do
-		if m:IsA("Model") then car = m break end
-	end
-	if not car then hint.Text = "no job car"; return end
-	local target
+local function engineParts(car)
+	if not car then return {} end
+	if epCache.car == car and os.clock() - epCache.at < 0.5 then return epCache.list end
+	local out, seen = {}, {}
 	for _, d in ipairs(car:GetDescendants()) do
-		if d:GetAttribute("EngineCategory") and (tonumber(d:GetAttribute("Rust")) or 0) > 0
-			and (d:IsA("Model") or d:IsA("BasePart")) then target = d break end
-	end
-	if not target then hint.Text = "no rusty installed part"; return end
-	local shapes = {
-		function() return call("DetachEnginePart", car, target, nil) end,
-		function() return call("DetachEnginePart", car, target) end,
-		function() return call("DetachEnginePart", target) end,
-	}
-	for i, fn in ipairs(shapes) do
-		fn()
-		local t0 = os.clock()
-		while os.clock() - t0 < 0.7 and target:IsDescendantOf(car) do task.wait(0.1) end
-		if not target:IsDescendantOf(car) then
-			hint.Text = ("detached %s via shape %d"):format(tostring(target:GetAttribute("EngineCategory")), i)
-			return
+		local cat = d:GetAttribute("EngineCategory")
+		if cat and (d:IsA("Model") or d:IsA("BasePart")) then
+			local top = topWithCat(car, d, cat)
+			if not seen[top] then
+				seen[top] = true
+				out[#out + 1] = {
+					inst = top, cat = cat,
+					dmg = tonumber(top:GetAttribute("Damage")) or 100,
+					rust = tonumber(top:GetAttribute("Rust")) or 0,
+				}
+			end
 		end
 	end
-	hint.Text = "detach failed (all shapes)"
+	epCache.car, epCache.at, epCache.list = car, os.clock(), out
+	return out
 end
 
-local function unpinAll()
-	if not DetachedPart or type(DetachedPart.Unpin) ~= "function" then hint.Text = "no DetachedPart"; return end
+local function releaseMounts()
+	if not DetachedPart or type(DetachedPart.Unpin) ~= "function" then return end
 	local n = 0
-	for _, e in ipairs(looseParts()) do
+	for _, e in ipairs(collectLoose()) do
 		local ok, pinned = pcall(function() return DetachedPart.IsPinned and DetachedPart.IsPinned(e.inst) end)
 		if ok and pinned then pcall(DetachedPart.Unpin, e.inst); n = n + 1 end
+		pcall(function() e.inst:SetAttribute("Repairing", false) end)
 	end
-	hint.Text = "unpinned " .. n
+	if n > 0 then log("released " .. n .. " pinned part(s)") end
 end
 
-local function testDock(mode, factor)
-	local e = pickFor(factor)
-	if not e then hint.Text = "no loose part needing " .. factor; return end
-	local m = machineForFactor(factor)
-	if not m then hint.Text = "no machine for " .. factor; return end
-	local before = condStr(e.inst)
-	local insideBefore = isInside(m, e.inst)
+-- ================= docking + repair =================
+local dockSig = setmetatable({}, { __mode = "k" })
+local function dockPart(inst, machine)
+	if dockSig[inst] == machine then return true end
 	local piv = nil
 	if ShopMachines and type(ShopMachines.DockPivot) == "function" then
-		local ok, p = pcall(ShopMachines.DockPivot, m, e.inst)
+		local ok, p = pcall(ShopMachines.DockPivot, machine, inst)
 		if ok then piv = p end
 	end
 	if not piv and ShopMachines and type(ShopMachines.GetMount) == "function" then
-		local ok, p = pcall(function() return ShopMachines.GetMount(m) end)
+		local ok, p = pcall(function() return ShopMachines.GetMount(machine) end)
 		if ok and typeof(p) == "CFrame" then piv = p end
 	end
-	if not piv then hint.Text = "no pivot available"; return end
-	pcall(function() e.inst:PivotTo(piv) end)
-	if mode == "pin" and DetachedPart and type(DetachedPart.Pin) == "function" then
-		pcall(DetachedPart.Pin, e.inst, piv)
+	if piv then pcall(function() inst:PivotTo(piv) end) end
+	if piv and DetachedPart and type(DetachedPart.Pin) == "function" then
+		pcall(DetachedPart.Pin, inst, piv)
 	end
-	if mode == "touch" then fire("TouchLoosePart", e.inst) end
-	local t0, changed = os.clock(), false
-	for _ = 1, 12 do
-		fire("RepairPart", e.inst, factor, nil)
-		task.wait(0.35)
-		if condStr(e.inst) ~= before then changed = true break end
-	end
-	hint.Text = ("%s %s: %s → %s | %.1fs | inside %s→%s | pivot=%s"):format(
-		mode, factor, before, condStr(e.inst), os.clock() - t0,
-		insideBefore, isInside(m, e.inst), tostring(pivot ~= nil))
-	if mode == "pin" then pcall(function() DetachedPart.Unpin(e.inst) end) end
+	pcall(function() inst:SetAttribute("Repairing", true) end)
+	dockSig[inst] = machine
+	return piv ~= nil
 end
 
--- ================= targets =================
-local TARGETS = {
-	{ name = "1 ShopMachines source", fn = function() return multiSource("shopmachines", 2) end },
-	{ name = "2 DetachedPart source", fn = function() return multiSource("detachedpart", 2) end },
-	{ name = "3 Repair client source", fn = function() return multiSource("repair", 4) end },
-	{ name = "4 Delivery/buy search", fn = function()
-		return searchAll({ "BuyStorePart", "OrderStorePart", "WithdrawPart", "OpenPartDelivery", "PreviewJobParts", "OnFloor" }, 8, 14) end },
-	{ name = "5 RepairPart/Dock/Touch", fn = function()
-		return searchAll({ "RepairPart", "DockPivot", "IsPartInside", "GetMount", "TouchLoosePart", "StoreWrenchPart" }, 10, 16) end },
-	{ name = "6 Data snapshot FIXED", fn = dataText },
-	{ name = "7 Script index", fn = function()
-		ensureScripts()
-		local out = { ("%d scripts"):format(#scriptList) }
-		for i, e in ipairs(scriptList) do
-			out[#out + 1] = ("[%d] %s %s (%d chars)"):format(i, e.class, e.full, e.src and #e.src or 0)
+local function undockPart(inst)
+	if not dockSig[inst] then return end
+	pcall(function() inst:SetAttribute("Repairing", false) end)
+	if DetachedPart and type(DetachedPart.Unpin) == "function" then
+		pcall(DetachedPart.Unpin, inst)
+	end
+	dockSig[inst] = nil
+end
+
+local skipRepair = setmetatable({}, { __mode = "k" })
+
+local function repairLanes(live)
+	local machines = machinesByFactor()
+	local q = { Rust = {}, Wear = {}, Charge = {} }
+	local inFlight = setmetatable({}, { __mode = "k" })
+
+	local function needs(e, factor)
+		local inst = e.inst
+		local dmg = tonumber(inst:GetAttribute("Damage")) or 100
+		local rust = tonumber(inst:GetAttribute("Rust")) or 0
+		if e.cat == "Battery" then
+			return factor == "Charge" and dmg < 100
 		end
-		return table.concat(out, "\n") end },
-	{ name = "8 Machine geometry", fn = machineInfoText },
-	{ name = "9 CustomerJobCmds source", fn = function() return multiSource("customerjobcmds", 2) end },
+		if factor == "Charge" then return false end
+		if factor == "Rust" then return rust > 0 end
+		if factor == "Wear" then return (100 - dmg - rust) > 0 end
+		return false
+	end
+
+	local function push(e, factor)
+		if not e or skipRepair[e.inst] or inFlight[e.inst] then return end
+		if not needs(e, factor) then return end
+		for _, x in ipairs(q[factor]) do if x.inst == e.inst then return end end
+		q[factor][#q[factor] + 1] = e
+	end
+
+	for _, e in ipairs(live) do
+		if not isScrapped(e.cat, e.dmg) then
+			for _, f in ipairs(FACTOR_PRIORITY) do push(e, f) end
+			if e.cat == "Battery" then push(e, "Charge") end
+		end
+	end
+
+	local summary = {}
+	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+		summary[#summary + 1] = ("%s=%d"):format(f, #q[f])
+	end
+	log("dock lanes " .. table.concat(summary, " "))
+
+	local active, spawned, finished = 0, 0, 0
+	for _, factor in ipairs({ "Rust", "Wear", "Charge" }) do
+		local machine = machines[factor]
+		if #q[factor] > 0 and not machine then
+			log("no machine for " .. factor)
+		end
+		if machine then
+			local lanes = math.min(LANES[factor] or 1, #q[factor])
+			for _ = 1, lanes do
+				active, spawned = active + 1, spawned + 1
+				task.spawn(function()
+					local idle = 0
+					while gui.Parent and idle < IDLE_GRACE do
+						local e = table.remove(q[factor], 1)
+						if e then
+							idle = 0
+							if not inFlight[e.inst] and not skipRepair[e.inst] and needs(e, factor) then
+								inFlight[e.inst] = factor
+								if dockPart(e.inst, machine) then
+									local t0, last = os.clock(), -1
+									while gui.Parent and needs(e, factor) and os.clock() - t0 < PART_TIMEOUT do
+										if os.clock() - last > FIRE_EVERY then
+											fire("RepairPart", e.inst, factor, nil)
+											last = os.clock()
+										end
+										task.wait(POLL)
+									end
+									undockPart(e.inst)
+									if needs(e, factor) then
+										skipRepair[e.inst] = true
+										log("repair stalled " .. e.cat .. "/" .. factor .. " → skip")
+									end
+								end
+								inFlight[e.inst] = nil
+								finished = finished + 1
+								for _, f in ipairs(FACTOR_PRIORITY) do
+									if f ~= factor then push(e, f) end
+								end
+								if e.cat == "Battery" and factor ~= "Charge" then push(e, "Charge") end
+							end
+						else
+							idle = idle + 1
+							task.wait(0.15)
+						end
+					end
+					active = active - 1
+				end)
+			end
+			log(("lanes %d x %s on %s"):format(lanes, factor, machine.Name))
+		end
+	end
+
+	local t0 = os.clock()
+	while active > 0 and os.clock() - t0 < (PART_TIMEOUT + 12) do task.wait(0.1) end
+	if spawned > 0 then
+		log(("repair round: %d started, %d finished"):format(spawned, finished))
+	end
+	return spawned
+end
+
+-- ================= detach / install =================
+local REMOVE_ORDER = {
+	"Wiring", "IntakeManifold", "ExhaustManifold", "ValveCover", "Block", "EngineBlock", "Radiator",
 }
+local FREE_ORDER = { "Transmission", "Battery", "ECU" }
+local CHASSIS_CATS = { Battery = true }
 
-local results, chunks, rowButtons = {}, {}, {}
-local selected = 1
+local function removeRank(cat)
+	local i = table.find(REMOVE_ORDER, cat)
+	if i then return i end
+	if table.find(FREE_ORDER, cat) then return 7 end
+	return 50
+end
 
-local function tryClipboard(text)
-	local setters = {}
-	if type(setclipboard) == "function" then setters[#setters + 1] = setclipboard end
-	if type(toclipboard) == "function" then setters[#setters + 1] = toclipboard end
-	for _, setter in ipairs(setters) do
-		local ok = pcall(setter, text)
-		if ok then
-			if type(getclipboard) == "function" then
-				local ok2, got = pcall(getclipboard)
-				if ok2 and type(got) == "string" and #got > 0
-					and (got == text or got:sub(1, 100) == text:sub(1, 100)) then return true end
-			else return true end
+local detachEngine = {
+	function(car, p) return call("DetachEnginePart", car, p, nil) end,
+	function(car, p) return call("DetachEnginePart", car, p) end,
+	function(car, p) return call("DetachEnginePart", p) end,
+}
+local detachChassis = {
+	function(car, p) return call("DetachChassisPart", car, p, nil) end,
+	function(car, p) return call("DetachChassisPart", car, p) end,
+	function(car, p) return call("DetachChassisPart", p) end,
+}
+local detachIdx = { engine = 3, chassis = nil }
+
+local function detach(car, part, cat)
+	local key = CHASSIS_CATS[cat] and "chassis" or "engine"
+	local list = key == "chassis" and detachChassis or detachEngine
+	local function tryAt(i)
+		list[i](car, part)
+		if untilOrTimeout(function() return not part.Parent or not part:IsDescendantOf(car) end, 0.45) then
+			epCache.at, looseCache.at = 0, 0
+			return true
+		end
+		return false
+	end
+	local idx = detachIdx[key]
+	if idx and list[idx] then return tryAt(idx) end
+	for i = 1, #list do
+		if tryAt(i) then
+			detachIdx[key] = i
+			log(("detach %s shape %d"):format(key, i))
+			return true
 		end
 	end
 	return false
 end
 
-local function splitText(text)
-	local count = math.clamp(math.ceil(#text / CHUNK_CHARS), 1, MAX_PARTS)
-	local per = math.ceil(#text / count)
-	local raw, start = {}, 1
-	while start <= #text do
-		local stop = math.min(start + per - 1, #text)
-		if stop < #text then
-			local nl = text:find("\n", stop, true)
-			if nl and nl - start < per * 1.6 then stop = nl end
+local installEngine = {
+	{ name = "Engine(car,part,nil)", fn = function(car, p) return call("InstallEngineComponent", car, p, nil) end },
+	{ name = "Engine(car,part)", fn = function(car, p) return call("InstallEngineComponent", car, p) end },
+}
+local installChassis = {
+	{ name = "Chassis(car,part,nil)", fn = function(car, p) return call("InstallChassisPart", car, p, nil) end },
+	{ name = "Chassis(car,part)", fn = function(car, p) return call("InstallChassisPart", car, p) end },
+}
+local installIdx = { engine = 1, chassis = nil }
+
+local function install(car, part, cat)
+	local key = CHASSIS_CATS[cat] and "chassis" or "engine"
+	local list = key == "chassis" and installChassis or installEngine
+	local had = findInstalled(car, cat)
+	local function tryAt(i)
+		list[i].fn(car, part)
+		local changed = false
+		untilOrTimeout(function()
+			local now = findInstalled(car, cat)
+			if now and now ~= had then changed = true; return true end
+			return false
+		end, 0.45)
+		epCache.at, looseCache.at = 0, 0
+		return changed
+	end
+	local idx = installIdx[key]
+	if idx and list[idx] then return tryAt(idx) end
+	for i = 1, #list do
+		if tryAt(i) then
+			installIdx[key] = i
+			log(("install %s via %s"):format(key, list[i].name))
+			return true
 		end
-		raw[#raw + 1] = text:sub(start, stop)
-		start = stop + 1
 	end
-	chunks = {}
-	for i, body in ipairs(raw) do
-		chunks[i] = ("===== PART %d/%d =====\n"):format(i, #raw) .. body
-	end
-	for i, b in ipairs(partButtons) do
-		if chunks[i] then
-			b.Text, b.TextColor3, b.BackgroundColor3 = "P" .. i, C.text, C.surface
-		else
-			b.Text, b.TextColor3, b.BackgroundColor3 = "P" .. i, Color3.fromRGB(80, 80, 90), Color3.fromRGB(34, 34, 40)
-		end
-	end
-	return #raw
+	return false
 end
 
-local function selectTarget(index)
-	if not running then return end
-	selected = index
-	for i, b in ipairs(rowButtons) do
-		b.BackgroundColor3 = (i == index) and C.accent or C.surface
-	end
-	local r = results[index]
-	if not r then return end
-	local text = r.text or ("-- " .. r.name .. ": " .. tostring(r.err))
-	viewer.Text = text
-	splitText(text)
-	setStatus(("%s · %d chars"):format(r.name, #text), r.text and C.ok or C.bad)
-end
-
-local function buildAll()
-	results = {}
-	for index, t in ipairs(TARGETS) do
-		local ok, text = pcall(function() return t.fn() end)
-		if ok then results[index] = { name = t.name, text = tostring(text) }
-		else results[index] = { name = t.name, err = tostring(text) } end
-	end
-	for _, child in ipairs(listFrame:GetChildren()) do
-		if child:IsA("TextButton") then child:Destroy() end
-	end
-	rowButtons = {}
-	for index, t in ipairs(TARGETS) do
-		local row = Instance.new("TextButton")
-		row.LayoutOrder = index
-		row.Size = UDim2.new(1, 0, 0, 28)
-		row.BackgroundColor3 = C.surface
-		row.BorderSizePixel = 0
-		row.AutoButtonColor = false
-		row.Font = Enum.Font.Gotham
-		row.TextSize = 10
-		row.TextXAlignment = Enum.TextXAlignment.Left
-		row.TextTruncate = Enum.TextTruncate.AtEnd
-		row.TextColor3 = results[index] and results[index].text and C.ok or C.bad
-		row.Text = "  " .. t.name
-		row.Parent = listFrame
-		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
-		local p = Instance.new("UIPadding", row)
-		p.PaddingLeft = UDim.new(0, 6)
-		row.MouseButton1Click:Connect(function() selectTarget(index) end)
-		rowButtons[index] = row
-	end
-	selectTarget(selected)
-end
-
-copyBtn.MouseButton1Click:Connect(function()
-	if not running then return end
-	local r = results[selected]
-	if not r or not r.text then setStatus("nothing to copy", C.bad) return end
-	if tryClipboard(r.text) then
-		copyBtn.Text = "Copied"
-		setStatus("copied " .. #r.text .. " chars", C.ok)
-	else
-		local n = splitText(r.text)
-		copyBtn.Text = "Too long"
-		setStatus("use P1-P" .. n, C.accent)
-	end
-	task.delay(1.5, function() if copyBtn.Parent then copyBtn.Text = "Copy" end end)
-end)
-
-reloadBtn.MouseButton1Click:Connect(function()
-	if not running then return end
-	scanned = false
-	scriptList = nil
-	task.spawn(buildAll)
-end)
-
-for i, b in ipairs(partButtons) do
-	b.MouseButton1Click:Connect(function()
-		if not running then return end
-		local r = results[selected]
-		if not r or not r.text then return end
-		if #chunks == 0 then splitText(r.text) end
-		local text = chunks[i]
-		if not text then return end
-		if tryClipboard(text) then
-			b.Text = "P" .. i .. " ✓"
-			setStatus(("part %d/%d copied"):format(i, #chunks), C.ok)
-		else
-			setStatus("part " .. i .. " blocked", C.bad)
+-- ================= supply =================
+local triedWithdraw = {}
+local function withdraw(cat, job)
+	local candidates = {}
+	for _, item in ipairs(getInventory(false)) do
+		if itemCategory(item) == cat then
+			local uuid = itemUUID(item)
+			local score = engineScore(item, jobEngineId(job))
+			local dmg = itemDamage(item)
+			if uuid and score > 0 and not isScrapped(cat, dmg)
+				and (not triedWithdraw[uuid] or os.clock() - triedWithdraw[uuid] > 90) then
+				candidates[#candidates + 1] = { uuid = uuid, dmg = dmg, score = score }
+			end
 		end
-		task.delay(1.4, function() if b.Parent then b.Text = "P" .. i end end)
+	end
+	table.sort(candidates, function(a, b)
+		if a.score ~= b.score then return a.score > b.score end
+		return a.dmg > b.dmg
+	end)
+	for i, c in ipairs(candidates) do
+		if i > 2 then break end
+		triedWithdraw[c.uuid] = os.clock()
+		log(("withdraw %s %s dmg %d"):format(cat, c.uuid:sub(1, 8), c.dmg))
+		local ok, res = call("WithdrawPart", c.uuid)
+		if typeof(res) == "string" then
+			local lo = res:lower()
+			if lo:find("fail") or lo:find("error") or lo:find("no ") then ok = false end
+		end
+		if ok and waitForLoose(cat, 1.2) then
+			invalidateInventory()
+			log("  withdraw confirmed")
+			return true
+		end
+		log(("  withdraw unconfirmed (%s)"):format(tostring(res)))
+	end
+	return false
+end
+
+local previewCache = {}
+local function previewNeed(job)
+	local id = field(job, "Id", nil)
+	local pc = previewCache[id]
+	if pc and os.clock() - pc.at < 30 then return pc.list end
+	local ok, res = call("PreviewJobParts", id)
+	local list = {}
+	if ok and type(res) == "table" then
+		local a = res
+		if type(safeGet(res, "Parts")) == "table" then a = safeGet(res, "Parts")
+		elseif type(safeGet(res, "Items")) == "table" then a = safeGet(res, "Items")
+		elseif type(safeGet(res, "RequiredParts")) == "table" then a = safeGet(res, "RequiredParts") end
+		for _, v in ipairs(arrItems(a, 32)) do
+			if type(v) == "table" then
+				local iid = field(v, "ItemId", nil) or field(v, "PartId", nil)
+					or field(v, "Sku", nil) or field(v, "SKU", nil) or field(v, "Id", nil)
+				local cat = normCat(field(v, "Category", nil)) or normCat(field(v, "EngineCategory", nil))
+					or catFromId(iid) or catFromId(field(v, "Name", nil))
+				if cat then list[canonCat(cat) or cat] = tostring(iid or field(v, "Name", cat)) end
+			end
+		end
+	end
+	local sig = {}
+	for c, i in pairs(list) do sig[#sig + 1] = c .. "=" .. tostring(i):sub(1, 18) end
+	log("preview: " .. (#sig > 0 and table.concat(sig, ", ") or "none"))
+	previewCache[id] = { at = os.clock(), list = list }
+	return list
+end
+
+local buyCool = {}
+local function buyDirect(cat, job)
+	local key = tostring(field(job, "Id", "")) .. "|" .. cat
+	if buyCool[key] and os.clock() < buyCool[key] then return false end
+	local list = previewNeed(job)
+	local eng = jobEngineId(job)
+	local skus, seen = {}, {}
+	local function add(s)
+		if type(s) ~= "string" or s == "" or seen[s] then return end
+		seen[s] = true
+		skus[#skus + 1] = s
+	end
+	add(list[cat])
+	if eng then add(tostring(eng) .. "-" .. cat:lower() .. "-stock") end
+	add("stock-" .. cat:lower())
+	add(cat:lower() .. "-stock")
+
+	local before = countCat(getInventory(false), cat)
+	local shapes = {
+		function(s) return call("BuyStorePart", s) end,
+		function(s) return call("OrderStorePart", s) end,
+		function(s) return call("BuyStorePart", s, 1) end,
+	}
+	for _, sku in ipairs(skus) do
+		for i, fn in ipairs(shapes) do
+			fn(sku)
+			if countCat(getInventory(true), cat) > before then
+				invalidateInventory()
+				buyCool[key] = os.clock() + 10
+				log(("buy %s %s → ok (shape %d)"):format(cat, sku:sub(1, 28), i))
+				return true
+			end
+		end
+	end
+	buyCool[key] = os.clock() + 8
+	return false
+end
+
+local cooldown = {}
+local function ready(key, seconds)
+	local now = os.clock()
+	if cooldown[key] and now - cooldown[key] < seconds then return false end
+	cooldown[key] = now
+	return true
+end
+
+local function orderOnce(job)
+	if not ready("order", 20) then return false end
+	local ok, res = call("OrderJobParts", field(job, "Id", nil))
+	log(("order parts → %s %s"):format(tostring(ok), tostring(res)))
+	return true
+end
+
+local supplyCool = {}
+local function ensurePart(cat, job)
+	local key = tostring(field(job, "Id", "")) .. "|" .. cat
+	local t = os.clock()
+	if supplyCool[key] and t < supplyCool[key] then return false end
+	if withdraw(cat, job) then supplyCool[key] = t + 8; return true end
+	if DIRECT_BUY and buyDirect(cat, job) then supplyCool[key] = t + 8; return true end
+	local ordered = orderOnce(job)
+	supplyCool[key] = t + (ordered and 20 or 8)
+	return false
+end
+
+local supplyRunning = false
+local function supplyAsync(job, needs)
+	if supplyRunning or #needs == 0 then return end
+	supplyRunning = true
+	log("supply needed: " .. table.concat(needs, ", "))
+	task.spawn(function()
+		for _, cat in ipairs(needs) do
+			if not ensurePart(cat, job) then break end
+		end
+		supplyRunning = false
 	end)
 end
 
-testBtns["Pivot"].MouseButton1Click:Connect(function() task.spawn(testDock, "pivot", "Rust") end)
-testBtns["Pin"].MouseButton1Click:Connect(function() task.spawn(testDock, "pin", "Rust") end)
-testBtns["Touch"].MouseButton1Click:Connect(function() task.spawn(testDock, "touch", "Rust") end)
-testBtns["Detach sample"].MouseButton1Click:Connect(function() task.spawn(detachSample) end)
-
-for _, b in ipairs(win:GetChildren()) do
-	if b:IsA("TextButton") and b.Text == "Unpin all" then
-		b.MouseButton1Click:Connect(function() task.spawn(unpinAll) end)
-	elseif b:IsA("TextButton") and b.Text == "Charge test" then
-		b.MouseButton1Click:Connect(function() task.spawn(testDock, "touch", "Charge") end)
+local openedBoxes = {}
+local function findDeliveryBox()
+	local best
+	for _, b in ipairs(CS:GetTagged("PartDeliveryBox")) do
+		if b:GetAttribute("DeliveryId") ~= nil then
+			if not best then best = b
+			elseif (tonumber(b:GetAttribute("DespawnAt")) or 0) > (tonumber(best:GetAttribute("DespawnAt")) or 0) then
+				best = b
+			end
+		end
 	end
+	return best
 end
 
+local function openIfBox()
+	if not ready("box", 2) then return false end
+	local box = findDeliveryBox()
+	if not box then return false end
+	local id = box:GetAttribute("DeliveryId")
+	if openedBoxes[id] then return false end
+	openedBoxes[id] = true
+	local ok = call("OpenPartDelivery", id)
+	log(("open delivery %s → %s"):format(tostring(id), tostring(ok)))
+	invalidateInventory()
+	task.wait(0.4)
+	return true
+end
+
+local function taskCats(job)
+	local set = {}
+	for _, t in ipairs(getTasks(job)) do
+		local c = normCat(field(t, "Target", nil))
+		if c then set[c] = true end
+	end
+	return set
+end
+
+-- ================= pipeline =================
+local pipe = { id = nil, phase = "teardown", stuck = 0, retries = 0 }
+local function resetPipe(id)
+	pipe = { id = id, phase = "teardown", stuck = 0, retries = 0 }
+end
+
+local function acceptOffer(off)
+	local id = field(off, "Id", nil)
+	if id == nil then return end
+	log(("accept %s $%s"):format(vehicleName(off), tostring(field(off, "Payment", "?"))))
+	state.action = "accepting"
+	local ok, err = call("AcceptCustomerJob", id)
+	log(("  → %s %s"):format(tostring(ok), tostring(err)))
+	task.wait(0.6)
+end
+
+local function completeJob(job)
+	local miss = missingParts(job)
+	if #miss > 0 then
+		log("complete blocked, missing: " .. table.concat(miss, ", "))
+		return false
+	end
+	log("complete " .. tostring(field(job, "Id", nil)))
+	state.action = "completing"
+	local ok, err = call("CompleteCustomerJob", field(job, "Id", nil))
+	log(("  → %s %s"):format(tostring(ok), tostring(err)))
+	task.wait(0.6)
+	return ok == true
+end
+
+local function teardownPass(car)
+	local parts = engineParts(car)
+	if #parts == 0 then return true, 0 end
+	table.sort(parts, function(a, b) return removeRank(a.cat) < removeRank(b.cat) end)
+	local prog = 0
+	for _, p in ipairs(parts) do
+		if p.inst.Parent and p.inst:IsDescendantOf(car) and detach(car, p.inst, p.cat) then
+			prog = prog + 1
+		end
+	end
+	return false, prog
+end
+
+local function assemblePass(car)
+	local loose = collectLoose()
+	local byCat, order = {}, {}
+	for _, e in ipairs(loose) do
+		if not findInstalled(car, e.cat) then
+			local good = not isScrapped(e.cat, e.dmg)
+			local score = good and e.dmg or -1
+			local cur = byCat[e.cat]
+			if not cur then
+				byCat[e.cat] = { e = e, score = score }
+				order[#order + 1] = e.cat
+			elseif score > cur.score then
+				byCat[e.cat].e = e
+				byCat[e.cat].score = score
+			end
+		end
+	end
+	if #order == 0 then return true, 0 end
+	table.sort(order, function(a, b) return removeRank(a) > removeRank(b) end)
+	local prog = 0
+	for _, cat in ipairs(order) do
+		local e = byCat[cat].e
+		if install(car, e.inst, cat) then prog = prog + 1 end
+	end
+	return false, prog
+end
+
+local function repairRound(car, job)
+	local live = {}
+	for _, e in ipairs(collectLoose()) do
+		if not findInstalled(car, e.cat) then
+			e.dmg = tonumber(e.inst:GetAttribute("Damage")) or e.dmg
+			e.rust = tonumber(e.inst:GetAttribute("Rust")) or e.rust
+			live[#live + 1] = e
+		end
+	end
+
+	local cats, needs = {}, {}
+	for _, e in ipairs(live) do cats[e.cat] = true end
+	for cat in pairs(cats) do
+		local haveGood = false
+		for _, e in ipairs(live) do
+			if e.cat == cat and not isScrapped(e.cat, e.dmg) then haveGood = true end
+		end
+		if not haveGood then needs[#needs + 1] = cat end
+	end
+	for cat in pairs(taskCats(job)) do
+		if not findInstalled(car, cat) and not findDetached(cat) and not table.find(needs, cat) then
+			needs[#needs + 1] = cat
+		end
+	end
+	supplyAsync(job, needs)
+	return repairLanes(live), #needs
+end
+
+local function autoStep()
+	local cj = getCJ()
+	if not cj then state.action = "no CustomerJobs"; return end
+
+	local job = getActiveJob(cj)
+	state.job = job
+
+	if not job then
+		resetPipe(nil)
+		local offers = getOffers(cj)
+		if #offers == 0 then state.action = "waiting for offer"; return end
+		if ready("accept", 6) then
+			table.sort(offers, function(a, b)
+				return (tonumber(field(a, "Payment", 0)) or 0) > (tonumber(field(b, "Payment", 0)) or 0)
+			end)
+			acceptOffer(offers[1])
+		end
+		return
+	end
+
+	local jobId = tostring(field(job, "Id", nil))
+	if pipe.id ~= jobId then resetPipe(jobId) end
+
+	local tasks = getTasks(job)
+	local inc = 0
+	for _, t in ipairs(tasks) do
+		if field(t, "IsComplete", false) ~= true then inc = inc + 1 end
+	end
+	local miss = missingParts(job)
+
+	if inc == 0 and #miss == 0 then
+		if ready("complete", 4) then completeJob(job) end
+		return
+	end
+
+	local car = findJobCar(field(job, "Id", nil))
+	if not car then state.action = "waiting for car"; return end
+
+	log(("phase %s · tasks %d · missing %d"):format(pipe.phase, inc, #miss))
+
+	if pipe.phase == "teardown" then
+		local empty, total, t0 = false, 0, os.clock()
+		for _ = 1, 3 do
+			if os.clock() - t0 > 2.5 then break end
+			local e2, p2 = teardownPass(car)
+			empty, total = e2, total + p2
+			if e2 or p2 == 0 then break end
+		end
+		if empty then
+			pipe.phase, pipe.stuck = "repair", 0
+			log("bay empty → repair")
+		elseif total > 0 then
+			pipe.stuck = 0
+		else
+			pipe.stuck = pipe.stuck + 1
+			if pipe.stuck >= 3 then pipe.phase = "repair"; log("teardown stalled → repair") end
+		end
+		return
+	end
+
+	if pipe.phase == "repair" then
+		if openIfBox() then return end
+		local spawned = repairRound(car, job)
+		if spawned > 0 then return end
+		if #collectLoose() == 0 then
+			pipe.phase = "verify"
+			log("nothing loose → verify")
+		else
+			pipe.phase = "assemble"
+			log("repair done → assemble")
+		end
+		pipe.stuck = 0
+		return
+	end
+
+	if pipe.phase == "assemble" then
+		local none, total, t0 = false, 0, os.clock()
+		for _ = 1, 2 do
+			if os.clock() - t0 > 2.5 then break end
+			local n2, p2 = assemblePass(car)
+			none, total = n2, total + p2
+			if n2 or p2 == 0 then break end
+		end
+		if none then
+			pipe.phase = "verify"
+			log("all installed → verify")
+		elseif total > 0 then
+			pipe.stuck = 0
+		else
+			pipe.stuck = pipe.stuck + 1
+			if pipe.stuck >= 4 then pipe.phase = "verify"; log("assemble stalled → verify") end
+		end
+		return
+	end
+
+	if pipe.phase == "verify" then
+		if #miss == 0 and inc == 0 then
+			if ready("complete", 4) then completeJob(job); pipe.phase = "done" end
+			return
+		end
+		if pipe.retries < 1 then
+			pipe.retries = pipe.retries + 1
+			pipe.phase, pipe.stuck = "teardown", 0
+			log(("verify retry %d · inc %d miss %d"):format(pipe.retries, inc, #miss))
+			return
+		end
+		state.action = ("stuck · tasks %d missing %d"):format(inc, #miss)
+		if ready("verifywarn", 6) then
+			log(("stuck · missing %s"):format(#miss > 0 and table.concat(miss, ",") or "none"))
+		end
+		return
+	end
+
+	if pipe.phase == "done" then state.action = "job done" end
+end
+
+-- ================= UI =================
+local C = {
+	bg = Color3.fromRGB(18, 18, 22), header = Color3.fromRGB(30, 30, 36),
+	panel = Color3.fromRGB(26, 26, 32), surface = Color3.fromRGB(44, 44, 54),
+	hover = Color3.fromRGB(60, 60, 72),
+	text = Color3.fromRGB(238, 238, 244), muted = Color3.fromRGB(148, 148, 162),
+	accent = Color3.fromRGB(96, 126, 255), ok = Color3.fromRGB(92, 214, 132),
+	bad = Color3.fromRGB(226, 74, 74), line = Color3.fromRGB(64, 64, 78),
+}
+local W, H, SIDEBAR = 720, 540, 104
+
+gui = Instance.new("ScreenGui")
+gui.Name = "JobLoopGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+
+local win = Instance.new("Frame")
+win.Position = UDim2.new(0, 30, 0, 50)
+win.Size = UDim2.fromOffset(W, H)
+win.BackgroundColor3 = C.bg
+win.BorderSizePixel = 0
+win.Active = true
+win.Parent = gui
+Instance.new("UICorner", win).CornerRadius = UDim.new(0, 12)
+local grad = Instance.new("UIGradient", win)
+grad.Color = ColorSequence.new(Color3.fromRGB(24, 24, 32), Color3.fromRGB(14, 14, 18))
+grad.Rotation = 90
+local stroke = Instance.new("UIStroke", win)
+stroke.Color = C.line
+stroke.Thickness = 1
+stroke.Transparency = 0.3
+
+local head = Instance.new("Frame")
+head.Size = UDim2.new(1, 0, 0, 32)
+head.BackgroundColor3 = C.header
+head.BorderSizePixel = 0
+head.Active = true
+head.Parent = win
+Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
+local headCover = Instance.new("Frame")
+headCover.Position = UDim2.new(0, 0, 1, -12)
+headCover.Size = UDim2.new(1, 0, 0, 12)
+headCover.BackgroundColor3 = C.header
+headCover.BorderSizePixel = 0
+headCover.Parent = head
+
+local title = Instance.new("TextLabel")
+title.Text = "JOB LOOP v10"
+title.Position = UDim2.fromOffset(14, 0)
+title.Size = UDim2.fromOffset(110, 32)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextColor3 = C.text
+title.Parent = head
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Text = "starting"
+statusLabel.Position = UDim2.fromOffset(126, 0)
+statusLabel.Size = UDim2.new(1, -310, 1, 0)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 10
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+statusLabel.TextColor3 = C.muted
+statusLabel.Parent = head
+
+local function setStatus(t, color)
+	statusLabel.Text = tostring(t):sub(1, 140)
+	statusLabel.TextColor3 = color or C.muted
+end
+
+local function button(text, parent, x, y, w, h, color)
+	local b = Instance.new("TextButton")
+	b.Text = text
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h or 26)
+	b.BackgroundColor3 = color or C.surface
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = false
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 10
+	b.TextColor3 = C.text
+	b.TextWrapped = true
+	b.Parent = parent
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	b.MouseEnter:Connect(function() b.BackgroundColor3 = C.hover end)
+	b.MouseLeave:Connect(function() b.BackgroundColor3 = color or C.surface end)
+	return b
+end
+
+local autoBtn = button("AUTO ON", head, W - 106, 5, 62, 22, Color3.fromRGB(50, 110, 70))
+local stopBtn = button("X", head, W - 40, 5, 26, 22, Color3.fromRGB(120, 40, 40))
+
+local sidebar = Instance.new("Frame")
+sidebar.Position = UDim2.fromOffset(10, 40)
+sidebar.Size = UDim2.fromOffset(SIDEBAR, H - 50)
+sidebar.BackgroundColor3 = C.panel
+sidebar.BorderSizePixel = 0
+sidebar.Parent = win
+Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
+
+local content = Instance.new("Frame")
+content.Position = UDim2.fromOffset(10 + SIDEBAR + 8, 40)
+content.Size = UDim2.fromOffset(W - SIDEBAR - 28, H - 50)
+content.BackgroundColor3 = C.panel
+content.BorderSizePixel = 0
+content.Parent = win
+Instance.new("UICorner", content).CornerRadius = UDim.new(0, 8)
+
+local tabNames = { "JOB", "BAY", "TRAVEL", "LOG" }
+local tabs, tabButtons = {}, {}
+for i, name in ipairs(tabNames) do
+	local t = Instance.new("Frame")
+	t.Size = UDim2.fromScale(1, 1)
+	t.BackgroundTransparency = 1
+	t.Visible = (i == 1)
+	t.Parent = content
+	tabs[name] = t
+	local b = button(name, sidebar, 8, 8 + (i - 1) * 32, SIDEBAR - 16, 26, i == 1 and C.accent or C.surface)
+	tabButtons[name] = b
+	b.MouseButton1Click:Connect(function()
+		for k, tab in pairs(tabs) do
+			tab.Visible = (k == name)
+			tabButtons[k].BackgroundColor3 = (k == name) and C.accent or C.surface
+		end
+	end)
+end
+
+local function label(parent, text, x, y, w, h, color, size)
+	local l = Instance.new("TextLabel")
+	l.Text = text
+	l.Position = UDim2.fromOffset(x, y)
+	l.Size = UDim2.fromOffset(w, h or 18)
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.Code
+	l.TextSize = size or 10
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.TextYAlignment = Enum.TextYAlignment.Top
+	l.TextWrapped = true
+	l.TextColor3 = color or C.text
+	l.Parent = parent
+	return l
+end
+
+local CW = W - SIDEBAR - 50
+
+local jobTab = tabs["JOB"]
+local offersFrame = Instance.new("ScrollingFrame")
+offersFrame.Position = UDim2.fromOffset(10, 10)
+offersFrame.Size = UDim2.new(1, -20, 0, 150)
+offersFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+offersFrame.BorderSizePixel = 0
+offersFrame.ScrollBarThickness = 4
+offersFrame.CanvasSize = UDim2.new()
+offersFrame.Parent = jobTab
+Instance.new("UICorner", offersFrame).CornerRadius = UDim.new(0, 8)
+local offersLayout = Instance.new("UIListLayout", offersFrame)
+offersLayout.Padding = UDim.new(0, 3)
+offersLayout.SortOrder = Enum.SortOrder.LayoutOrder
+offersLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	offersFrame.CanvasSize = UDim2.new(0, 0, 0, offersLayout.AbsoluteContentSize.Y + 10)
+end)
+
+label(jobTab, "ACTIVE", 12, 166, 60, 14, C.muted, 9)
+local activeLabel = label(jobTab, "...", 12, 182, CW, 110, C.text)
+label(jobTab, "TASKS", 12, 296, 60, 14, C.muted, 9)
+local taskLabel = label(jobTab, "", 12, 312, CW, 120, C.muted)
+
+local bayTab = tabs["BAY"]
+label(bayTab, "ENGINE BAY", 12, 10, 120, 14, C.muted, 9)
+local bayList = label(bayTab, "...", 12, 28, CW, 238, C.text)
+local bayTools = label(bayTab, "", 12, 266, CW, 32, C.muted)
+
+local prioBtn = button("PRIO R>W", bayTab, 12, 300, 150, 22, C.surface)
+prioBtn.MouseButton1Click:Connect(function()
+	prioIdx = prioIdx % #PRIO_PRESETS + 1
+	FACTOR_PRIORITY = PRIO_PRESETS[prioIdx]
+	prioBtn.Text = "PRIO " .. table.concat(FACTOR_PRIORITY, ">")
+	log("repair priority: " .. table.concat(FACTOR_PRIORITY, " → "))
+end)
+
+button("Preview", bayTab, 170, 300, 90, 22, C.surface).MouseButton1Click:Connect(function()
+	local job = getActiveJob(getCJ() or {})
+	if job then previewNeed(job) else log("no active job") end
+end)
+
+local function manualTeardown(job)
+	local car = findJobCar(field(job, "Id", nil))
+	if not car then log("no car"); return end
+	state.action = "manual teardown"
+	for _ = 1, 12 do
+		local empty, prog = teardownPass(car)
+		if empty or prog == 0 then break end
+	end
+	log("manual teardown done")
+end
+
+local function manualAssemble(job)
+	local car = findJobCar(field(job, "Id", nil))
+	if not car then log("no car"); return end
+	state.action = "manual assemble"
+	for _ = 1, 12 do
+		local none, prog = assemblePass(car)
+		if none or prog == 0 then break end
+	end
+	log("manual assemble done")
+end
+
+local function manualRepair(job)
+	local car = findJobCar(field(job, "Id", nil))
+	if not car then log("no car"); return end
+	state.action = "manual repair"
+	for _ = 1, 8 do
+		local spawned = repairRound(car, job)
+		if spawned == 0 then break end
+	end
+	log("manual repair done")
+end
+
+button("Scan", bayTab, 12, 330, 80, 26, C.accent).MouseButton1Click:Connect(function()
+	state.action = "scan"
+end)
+button("Disassemble", bayTab, 98, 330, 110, 26, Color3.fromRGB(90, 80, 50)).MouseButton1Click:Connect(function()
+	local job = getActiveJob(getCJ() or {})
+	if job then task.spawn(manualTeardown, job) end
+end)
+button("Repair", bayTab, 214, 330, 90, 26, Color3.fromRGB(50, 90, 130)).MouseButton1Click:Connect(function()
+	local job = getActiveJob(getCJ() or {})
+	if job then task.spawn(manualRepair, job) end
+end)
+button("Assemble", bayTab, 310, 330, 100, 26, Color3.fromRGB(50, 110, 70)).MouseButton1Click:Connect(function()
+	local job = getActiveJob(getCJ() or {})
+	if job then task.spawn(manualAssemble, job) end
+end)
+
+local travelTab = tabs["TRAVEL"]
+local travelLog = label(travelTab, "TravelToLocation(name)", 12, 186, CW, 40, C.muted)
+local placeList = { "YourGarage", "PartsStore", "PerformanceShop", "PaintShop",
+	"WheelStore", "Auctions", "Dealership", "Junkyard", "DragStrip", "HighBuyer" }
+for i, name in ipairs(placeList) do
+	local col = (i - 1) % 3
+	local row = math.floor((i - 1) / 3)
+	local b = button(name, travelTab, 12 + col * 176, 12 + row * 34, 164, 28, C.surface)
+	b.MouseButton1Click:Connect(function()
+		local ok, res = call("TravelToLocation", name)
+		travelLog.Text = ("%s → %s %s"):format(name, tostring(ok), tostring(res))
+	end)
+end
+local travelBox = Instance.new("TextBox")
+travelBox.Position = UDim2.fromOffset(12, 150)
+travelBox.Size = UDim2.fromOffset(300, 28)
+travelBox.BackgroundColor3 = C.surface
+travelBox.BorderSizePixel = 0
+travelBox.Font = Enum.Font.Code
+travelBox.TextSize = 11
+travelBox.TextColor3 = C.text
+travelBox.PlaceholderText = "custom location name"
+travelBox.Text = ""
+travelBox.Parent = travelTab
+Instance.new("UICorner", travelBox).CornerRadius = UDim.new(0, 6)
+button("Go", travelTab, 320, 150, 60, 28, C.accent).MouseButton1Click:Connect(function()
+	local name = travelBox.Text
+	if name == "" then return end
+	local ok, res = call("TravelToLocation", name)
+	travelLog.Text = ("%s → %s %s"):format(name, tostring(ok), tostring(res))
+end)
+
+local logTab = tabs["LOG"]
+local logFrame = Instance.new("ScrollingFrame")
+logFrame.Position = UDim2.fromOffset(10, 10)
+logFrame.Size = UDim2.new(1, -20, 1, -92)
+logFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+logFrame.BorderSizePixel = 0
+logFrame.ScrollBarThickness = 4
+logFrame.CanvasSize = UDim2.new()
+logFrame.Parent = logTab
+Instance.new("UICorner", logFrame).CornerRadius = UDim.new(0, 8)
+
+local logLabel = Instance.new("TextLabel")
+logLabel.Position = UDim2.fromOffset(8, 6)
+logLabel.Size = UDim2.new(1, -16, 0, 0)
+logLabel.AutomaticSize = Enum.AutomaticSize.Y
+logLabel.BackgroundTransparency = 1
+logLabel.Font = Enum.Font.Code
+logLabel.TextSize = 10
+logLabel.TextXAlignment = Enum.TextXAlignment.Left
+logLabel.TextYAlignment = Enum.TextYAlignment.Top
+logLabel.TextWrapped = true
+logLabel.TextColor3 = C.text
+logLabel.Parent = logFrame
+
+local lastLogText = nil
+local function refreshLog()
+	local text = #logLines == 0 and "(empty)" or table.concat(logLines, "\n")
+	if text == lastLogText then return end
+	lastLogText = text
+	logLabel.Text = text
+	logFrame.CanvasSize = UDim2.new(0, 0, 0, math.max(logLabel.TextBounds.Y + 20, 20))
+end
+
+local function clip(text)
+	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
+	if type(toclipboard) == "function" and pcall(toclipboard, text) then return true end
+	return false
+end
+
+local copyAll = button("Copy log", logTab, 10, H - 74, 100, 26, C.accent)
+copyAll.MouseButton1Click:Connect(function()
+	local done = clip(table.concat(logLines, "\n"))
+	copyAll.Text = done and "Copied" or "Blocked"
+	task.delay(1.4, function() if copyAll.Parent then copyAll.Text = "Copy log" end end)
+end)
+for i = 1, 4 do
+	local b = button("P" .. i, logTab, 116 + (i - 1) * 60, H - 74, 54, 26, C.surface)
+	b.MouseButton1Click:Connect(function()
+		local text = table.concat(logLines, "\n")
+		local n = math.clamp(math.ceil(#text / 3000), 1, 4)
+		local per = math.ceil(#text / n)
+		local chunk = text:sub((i - 1) * per + 1, i * per)
+		if chunk ~= "" and clip(("===== PART %d/%d =====\n"):format(i, n) .. chunk) then
+			b.Text = "P" .. i .. " ✓"
+		else
+			b.Text = "P" .. i .. " ✗"
+		end
+		task.delay(1.2, function() if b.Parent then b.Text = "P" .. i end end)
+	end)
+end
+
+-- ================= render =================
+local lastOffersSig = ""
+local function offersSig(offers)
+	local t = {}
+	for _, o in ipairs(offers) do
+		t[#t + 1] = tostring(field(o, "Id", "")) .. ":" .. tostring(field(o, "Payment", 0))
+	end
+	return table.concat(t, ",")
+end
+
+local function render()
+	local cj = getCJ()
+	if not cj then setStatus("no CustomerJobs", C.bad); return end
+
+	local job = getActiveJob(cj)
+	local offers = getOffers(cj)
+
+	local sig = offersSig(offers)
+	if sig ~= lastOffersSig then
+		lastOffersSig = sig
+		for _, ch in ipairs(offersFrame:GetChildren()) do
+			if ch:IsA("Frame") then ch:Destroy() end
+		end
+		table.sort(offers, function(a, b)
+			return (tonumber(field(a, "Payment", 0)) or 0) > (tonumber(field(b, "Payment", 0)) or 0)
+		end)
+		for i, off in ipairs(offers) do
+			local row = Instance.new("Frame")
+			row.LayoutOrder = i
+			row.Size = UDim2.new(1, -8, 0, 26)
+			row.BackgroundColor3 = C.surface
+			row.BorderSizePixel = 0
+			row.Parent = offersFrame
+			Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+			label(row, ("%s   $%s"):format(vehicleName(off), tostring(field(off, "Payment", "?"))), 8, 4, 220, 18, C.text, 11)
+			local b = button("Accept", row, 240, 2, 66, 22, C.accent)
+			b.MouseButton1Click:Connect(function()
+				if state.busy then return end
+				state.busy = true
+				task.spawn(function() acceptOffer(off); state.busy = false end)
+			end)
+		end
+	end
+
+	local lines = {}
+	if job then
+		lines[#lines + 1] = ("%s  ·  %s"):format(vehicleName(job), tostring(field(job, "CustomerName", "")))
+		lines[#lines + 1] = ("payment  $%s"):format(tostring(field(job, "Payment", "?")))
+		local miss = missingParts(job)
+		lines[#lines + 1] = ("missing  %s"):format(#miss > 0 and table.concat(miss, ", ") or "none")
+		lines[#lines + 1] = ("phase    %s"):format(pipe.phase)
+	else
+		lines[#lines + 1] = "no active job"
+		lines[#lines + 1] = ("next offer  %s"):format(shortest((field(cj, "NextOfferAt", 0) or 0) - os.time()))
+		lines[#lines + 1] = ("completed   %s"):format(tostring(field(cj, "CompletedCount", 0)))
+		lines[#lines + 1] = ("offers      %d"):format(#offers)
+	end
+	activeLabel.Text = table.concat(lines, "\n")
+
+	local tl = {}
+	if job then
+		for _, t in ipairs(getTasks(job)) do
+			tl[#tl + 1] = ("%s %-24s %s"):format(
+				field(t, "IsComplete", false) and "✓" or "·",
+				tostring(field(t, "Type", "?")),
+				tostring(normCat(field(t, "Target", nil)) or ""))
+		end
+	end
+	taskLabel.Text = #tl > 0 and table.concat(tl, "\n") or ""
+
+	local car = job and findJobCar(field(job, "Id", nil)) or nil
+	local bl = {}
+	if car then
+		for _, p in ipairs(engineParts(car)) do
+			local need = "ok"
+			if isScrapped(p.cat, p.dmg) then need = "REPLACE"
+			elseif p.cat == "Battery" then
+				need = p.dmg < 100 and ("charge " .. tostring(100 - p.dmg) .. "%") or "ok"
+			else
+				local bits = {}
+				if p.rust > 0 then bits[#bits + 1] = "clean" end
+				if (100 - p.dmg - p.rust) > 0 then bits[#bits + 1] = "polish" end
+				if #bits > 0 then need = table.concat(bits, "+") end
+			end
+			bl[#bl + 1] = ("%-16s dmg %3d rust %3d  %s"):format(p.cat, p.dmg, p.rust, need)
+		end
+	else
+		bl[#bl + 1] = "no job car"
+	end
+	bayList.Text = #bl > 0 and table.concat(bl, "\n") or "bay empty"
+
+	local machines = machinesByFactor()
+	local mt = {}
+	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+		local m = machines[f]
+		mt[#mt + 1] = ("%s→%s"):format(f, m and m.Name or "missing")
+	end
+	bayTools.Text = table.concat(mt, "   ")
+		.. ("\nlanes %d/%d/%d · prio %s"):format(LANES.Rust, LANES.Wear, LANES.Charge, table.concat(FACTOR_PRIORITY, " → "))
+
+	refreshLog()
+	setStatus((state.auto and "AUTO · " or "MANUAL · ") .. state.action, state.auto and C.ok or C.muted)
+end
+
+-- ================= wiring =================
+autoBtn.MouseButton1Click:Connect(function()
+	state.auto = not state.auto
+	autoBtn.Text = state.auto and "AUTO ON" or "AUTO OFF"
+	autoBtn.BackgroundColor3 = state.auto and Color3.fromRGB(50, 110, 70) or C.surface
+end)
+
 stopBtn.MouseButton1Click:Connect(function()
-	if not running then return end
-	running = false
-	print("[Probe2] terminated")
 	pcall(function() gui.Parent = nil end)
 	gui:Destroy()
 end)
 
 local dragging, dragStart, startPos, dragConn
 head.InputBegan:Connect(function(input)
-	if not running then return end
 	if input.UserInputType ~= Enum.UserInputType.MouseButton1
 		and input.UserInputType ~= Enum.UserInputType.Touch then return end
 	dragging = true
@@ -803,20 +1584,54 @@ head.InputBegan:Connect(function(input)
 	startPos = win.Position
 	if dragConn then dragConn:Disconnect() end
 	dragConn = UIS.InputChanged:Connect(function(move)
-		if not running or not dragging then return end
+		if not dragging then return end
 		if move.UserInputType ~= Enum.UserInputType.MouseMovement
 			and move.UserInputType ~= Enum.UserInputType.Touch then return end
-		local delta = move.Position - dragStart
-		win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
-			startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		local d = move.Position - dragStart
+		win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+			startPos.Y.Scale, startPos.Y.Offset + d.Y)
 	end)
 end)
 UIS.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
 end)
 
-setStatus("building...", C.accent)
-task.spawn(buildAll)
+-- ================= boot =================
+do
+	releaseMounts()
+	local cj = getCJ()
+	if cj then
+		log("data ok · completed " .. tostring(field(cj, "CompletedCount", "?")))
+		local job = getActiveJob(cj)
+		log(job and ("job " .. vehicleName(job) .. " · tasks " .. #getTasks(job)) or "no active job yet")
+		if job then previewNeed(job) end
+	else
+		log("CustomerJobs not reachable")
+	end
+	local machines = machinesByFactor()
+	log("lanes: rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
+	log("repair priority: " .. table.concat(FACTOR_PRIORITY, " → "))
+	for _, f in ipairs({ "Rust", "Wear", "Charge" }) do
+		local m = machines[f]
+		log(f .. " machine: " .. (m and m.Name or "missing"))
+	end
+end
+
+task.spawn(function()
+	while not gui.Parent do task.wait(0.1) end
+	while gui.Parent do
+		if state.auto and not state.busy then
+			state.busy = true
+			local ok, err = pcall(autoStep)
+			if not ok then log("auto error: " .. tostring(err)) end
+			state.busy = false
+		end
+		pcall(render)
+		task.wait(0.6)
+	end
+end)
 
 gui.Parent = playerGui
