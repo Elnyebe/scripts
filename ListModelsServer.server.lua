@@ -1,5 +1,4 @@
--- Remote Logger
--- Logs outgoing FireServer/InvokeServer + incoming OnClientEvent/OnClientInvoke
+-- Remote Logger (fixed)
 print("[RemoteLogger] loading")
 
 local Players = game:GetService("Players")
@@ -16,7 +15,6 @@ local env = (getgenv and getgenv()) or _G
 local function describe(value, depth, seen)
 	depth = depth or 0
 	seen = seen or {}
-
 	local t = typeof(value)
 
 	if t == "nil" then
@@ -61,8 +59,6 @@ local function describe(value, depth, seen)
 		return tostring(value)
 	elseif t == "function" then
 		return "<function>"
-	elseif t == "RBXScriptSignal" or t == "RBXScriptConnection" then
-		return "<" .. t .. ">"
 	else
 		return "<" .. tostring(t) .. ">"
 	end
@@ -98,6 +94,7 @@ end
 local lines = {}
 local dirty = false
 local paused = false
+local running = true
 
 local function stamp()
 	return os.date("%H:%M:%S") .. "." .. string.format("%03d", math.floor((os.clock() % 1) * 1000))
@@ -116,7 +113,6 @@ local function addLine(text)
 	print("[RemoteLog] " .. text)
 end
 
--- Hook callbacks always route through the newest sink
 env.__remoteLoggerSink = addLine
 
 local function emit(text)
@@ -190,10 +186,10 @@ headerCover.Parent = header
 local title = Instance.new("TextLabel")
 title.Text = "Remote Logger"
 title.Position = UDim2.fromOffset(12, 0)
-title.Size = UDim2.fromOffset(260, 34)
+title.Size = UDim2.fromOffset(140, 34)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
-title.TextSize = 14
+title.TextSize = 13
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = COLORS.text
 title.Parent = header
@@ -201,10 +197,10 @@ title.Parent = header
 local countLabel = Instance.new("TextLabel")
 countLabel.Text = "0 lines"
 countLabel.Position = UDim2.fromOffset(150, 0)
-countLabel.Size = UDim2.fromOffset(120, 34)
+countLabel.Size = UDim2.fromOffset(100, 34)
 countLabel.BackgroundTransparency = 1
 countLabel.Font = Enum.Font.Gotham
-countLabel.TextSize = 11
+countLabel.TextSize = 10
 countLabel.TextXAlignment = Enum.TextXAlignment.Left
 countLabel.TextColor3 = COLORS.muted
 countLabel.Parent = header
@@ -236,9 +232,10 @@ local function makeButton(text, x, width, color, textColor)
 	return button
 end
 
-local copyButton = makeButton("Copy", WIDTH - 198, 40)
-local clearButton = makeButton("Clear", WIDTH - 154, 40)
-local pauseButton = makeButton("Pause", WIDTH - 110, 44)
+local copyButton = makeButton("Copy", WIDTH - 242, 40)
+local clearButton = makeButton("Clear", WIDTH - 198, 40)
+local pauseButton = makeButton("Pause", WIDTH - 154, 44)
+local testButton = makeButton("Test", WIDTH - 104, 34)
 local minimizeButton = makeButton("—", WIDTH - 60, 24)
 local closeButton = makeButton("✕", WIDTH - 32, 24)
 
@@ -379,7 +376,6 @@ UserInputService.InputChanged:Connect(function(input)
 	)
 end)
 
--- ---------- GUI refresh loop ----------
 local function setMinimized(value)
 	if value then
 		pill.Position = window.Position
@@ -392,9 +388,14 @@ local function setMinimized(value)
 	end
 end
 
+-- ---------- GUI refresh (fixed) ----------
 task.spawn(function()
-	while gui.Parent do
-		task.wait(0.25)
+	while running do
+		task.wait(0.2)
+
+		if not gui.Parent then
+			break
+		end
 
 		if dirty then
 			dirty = false
@@ -453,6 +454,10 @@ pauseButton.MouseButton1Click:Connect(function()
 	pauseButton.BackgroundColor3 = paused and COLORS.accent or COLORS.surface
 end)
 
+testButton.MouseButton1Click:Connect(function()
+	addLine("TEST LINE " .. tostring(math.random(1000, 9999)))
+end)
+
 minimizeButton.MouseButton1Click:Connect(function()
 	setMinimized(true)
 end)
@@ -462,49 +467,94 @@ pillOpen.MouseButton1Click:Connect(function()
 end)
 
 closeButton.MouseButton1Click:Connect(function()
+	running = false
 	env.__remoteLoggerSink = nil
 	gui:Destroy()
 end)
 
 -- ---------- Outgoing hook ----------
-if not env.__remoteLoggerHooked and hookmetamethod and getnamecallmethod then
-	local ok = pcall(function()
-		local old
-		old = hookmetamethod(game, "__namecall", function(self, ...)
-			local method = getnamecallmethod()
+local function namecallHandler(old, self, ...)
+	local method = (getnamecallmethod and getnamecallmethod()) or ""
 
-			if (method == "FireServer" or method == "InvokeServer")
-				and typeof(self) == "Instance"
-				and (self.ClassName == "RemoteEvent"
-					or self.ClassName == "UnreliableRemoteEvent"
-					or self.ClassName == "RemoteFunction") then
+	if (method == "FireServer" or method == "InvokeServer")
+		and typeof(self) == "Instance"
+		and (self.ClassName == "RemoteEvent"
+			or self.ClassName == "UnreliableRemoteEvent"
+			or self.ClassName == "RemoteFunction") then
 
-				local args = table.pack(...)
-				local argText = safeDescribePack(args)
+		local args = table.pack(...)
+		local argText = safeDescribePack(args)
 
-				if method == "InvokeServer" then
-					local results = table.pack(old(self, ...))
-					emit("OUT InvokeServer " .. shortRemote(self) .. "(" .. argText .. ") -> "
-						.. safeDescribePack(results))
-					return table.unpack(results, 1, results.n)
-				end
+		if method == "InvokeServer" then
+			local results = table.pack(old(self, ...))
+			emit("OUT InvokeServer " .. shortRemote(self) .. "(" .. argText .. ") -> "
+				.. safeDescribePack(results))
+			return table.unpack(results, 1, results.n)
+		end
 
-				emit("OUT FireServer " .. shortRemote(self) .. "(" .. argText .. ")")
-				return old(self, ...)
-			end
-
-			return old(self, ...)
-		end)
-	end)
-
-	if ok then
-		env.__remoteLoggerHooked = true
-		print("[RemoteLogger] outgoing hook installed")
-	else
-		warn("[RemoteLogger] outgoing hook failed — incoming only")
+		emit("OUT FireServer " .. shortRemote(self) .. "(" .. argText .. ")")
+		return old(self, ...)
 	end
-elseif not (hookmetamethod and getnamecallmethod) then
-	warn("[RemoteLogger] hookmetamethod unavailable — incoming only")
+
+	return old(self, ...)
+end
+
+local function installHook()
+	local hookFn = namecallHandler
+	if newcclosure then
+		local ok, wrapped = pcall(newcclosure, namecallHandler)
+		if ok then
+			hookFn = wrapped
+		end
+	end
+
+	if hookmetamethod and getnamecallmethod then
+		local ok = pcall(function()
+			local old
+			old = hookmetamethod(game, "__namecall", function(self, ...)
+				return hookFn(old, self, ...)
+			end)
+		end)
+		if ok then
+			return "hookmetamethod"
+		end
+	end
+
+	if getrawmetatable then
+		local ok = pcall(function()
+			local mt = getrawmetatable(game)
+			if not mt then
+				error("no metatable")
+			end
+			if setreadonly then
+				setreadonly(mt, false)
+			end
+			local old = mt.__namecall
+			mt.__namecall = function(self, ...)
+				return hookFn(old, self, ...)
+			end
+			if setreadonly then
+				setreadonly(mt, true)
+			end
+		end)
+		if ok then
+			return "raw metatable"
+		end
+	end
+
+	return nil
+end
+
+if not env.__remoteLoggerHooked then
+	local method = installHook()
+	if method then
+		env.__remoteLoggerHooked = true
+		addLine("outgoing hook installed via " .. method)
+	else
+		addLine("outgoing hook FAILED — incoming only")
+	end
+else
+	addLine("outgoing hook already installed (previous run)")
 end
 
 -- ---------- Incoming watchers ----------
@@ -541,6 +591,8 @@ end
 ReplicatedStorage.DescendantAdded:Connect(function(object)
 	pcall(watchRemote, object)
 end)
+
+addLine("logger ready — " .. #ReplicatedStorage:GetDescendants() .. " replicated objects scanned")
 
 gui.Parent = playerGui
 print("[RemoteLogger] ready")
