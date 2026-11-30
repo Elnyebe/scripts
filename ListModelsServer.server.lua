@@ -255,7 +255,7 @@ local function machineForFactor(factor)
 	return nil
 end
 
--- --- ORDER (your spec) ---
+-- removal order: wiring → intake → exhaust → valve cover → engine → radiator
 local REMOVE_ORDER = {
 	"Wiring", "IntakeManifold", "ExhaustManifold", "ValveCover", "Block", "EngineBlock", "Radiator",
 }
@@ -370,8 +370,8 @@ local function engineParts(car)
 	return out
 end
 
--- ================= detach / install (confirmed shapes, no spam) =================
-local sigCache = { detach = 3, install = 1 }  -- from your log
+-- ================= detach / install (confirmed shapes) =================
+local sigCache = { detach = 3, install = 1 }
 
 local detachShapes = {
 	function(car, p) return call("DetachEnginePart", car, p, nil) end,
@@ -391,7 +391,6 @@ local function detach(car, part)
 	if idx then
 		detachShapes[idx](car, part)
 		if isOff(part, car) then return true end
-		-- tried the known shape; if it failed, it's an order/blocker issue, not a shape issue
 		return false
 	end
 	for i, fn in ipairs(detachShapes) do
@@ -475,13 +474,11 @@ local function setCollide(inst, val, saved)
 	end
 end
 
--- up to 3 parts per machine, docked together
 local function runMachineBatch(entries, factor)
 	local machine = machineForFactor(factor)
 	if not machine then log("no machine for " .. factor); return end
 	local saved = {}
 	for _, e in ipairs(entries) do setCollide(e.inst, false, saved) end
-
 	local t0 = os.clock()
 	local lastFire = 0
 	while os.clock() - t0 < 34 do
@@ -500,7 +497,6 @@ local function runMachineBatch(entries, factor)
 		end
 		task.wait(0.7)
 	end
-
 	for d, v in pairs(saved) do
 		if d.Parent then d.CanCollide = v end
 	end
@@ -572,7 +568,7 @@ local function openIfBox()
 	local box = findDeliveryBox()
 	if not box then return false end
 	local id = box:GetAttribute("DeliveryId")
-	local ok, res = call("OpenPartDelivery", id)
+	local ok = call("OpenPartDelivery", id)
 	log(("open delivery %s → %s"):format(tostring(id), tostring(ok)))
 	task.wait(0.6)
 	return true
@@ -587,7 +583,6 @@ local function taskCats(job)
 	return set
 end
 
--- remove all bay parts, ordered, retrying blocked ones each pass
 local function teardownPass(car)
 	local parts = engineParts(car)
 	if #parts == 0 then return true, 0 end
@@ -601,7 +596,6 @@ local function teardownPass(car)
 	return false, prog
 end
 
--- install detached parts in reverse order
 local function assemblePass(car)
 	local loose = collectLoose(car)
 	local byCat, order = {}, {}
@@ -629,7 +623,6 @@ local function assemblePass(car)
 	return false, prog
 end
 
--- repair round: replacements, then Rust/Wear/Charge batches
 local function repairRound(car, job)
 	local engineId = jobEngineId(job)
 	local loose = collectLoose(car)
@@ -642,7 +635,6 @@ local function repairRound(car, job)
 		end
 	end
 
-	-- replace scrapped parts
 	for _, e in ipairs(live) do
 		if isScrapped(e.cat, e.dmg) then
 			local haveGood = false
@@ -725,8 +717,7 @@ local function autoStep()
 	if pipe.phase == "teardown" then
 		local empty, prog = teardownPass(car)
 		if empty then
-			pipe.phase = "repair"
-			pipe.stuck = 0
+			pipe.phase = "repair"; pipe.stuck = 0
 			log("bay empty → repair")
 		elseif prog > 0 then
 			pipe.stuck = 0
@@ -744,7 +735,6 @@ local function autoStep()
 		if openIfBox() then return end
 		local worked = repairRound(car, job)
 		if worked then return end
-		-- make sure every task category has a part somewhere
 		local need = false
 		for cat in pairs(taskCats(job)) do
 			if not findInstalled(car, cat) and not findDetached(cat) then
@@ -869,21 +859,21 @@ title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = C.text
 title.Parent = head
 
-local status = Instance.new("TextLabel")
-status.Text = "starting"
-status.Position = UDim2.fromOffset(126, 0)
-status.Size = UDim2.new(1, -310, 1, 0)
-status.BackgroundTransparency = 1
-status.Font = Enum.Font.Gotham
-status.TextSize = 10
-status.TextXAlignment = Enum.TextXAlignment.Left
-status.TextTruncate = Enum.TextTruncate.AtEnd
-status.TextColor3 = C.muted
-status.Parent = head
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Text = "starting"
+statusLabel.Position = UDim2.fromOffset(126, 0)
+statusLabel.Size = UDim2.new(1, -310, 1, 0)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 10
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+statusLabel.TextColor3 = C.muted
+statusLabel.Parent = head
 
 local function setStatus(t, color)
-	status.Text = tostring(t):sub(1, 140)
-	status.TextColor3 = color or C.muted
+	statusLabel.Text = tostring(t):sub(1, 140)
+	statusLabel.TextColor3 = color or C.muted
 end
 
 local function button(text, parent, x, y, w, h, color)
@@ -1100,7 +1090,6 @@ local function refreshLog()
 	logFrame.CanvasSize = UDim2.new(0, 0, 0, math.max(logLabel.TextBounds.Y + 20, 20))
 end
 
-local chunks = {}
 local function clip(text)
 	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
 	if type(toclipboard) == "function" and pcall(toclipboard, text) then return true end
@@ -1128,6 +1117,7 @@ for i = 1, 4 do
 		task.delay(1.2, function() if b.Parent then b.Text = "P" .. i end end)
 	end)
 end
+
 -- ================= render =================
 local lastOffersSig = ""
 local function offersSig(offers)
