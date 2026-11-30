@@ -1,5 +1,5 @@
--- Job Loop v6 · ordered engine bay
-print("[JobLoop] loading")
+-- Job Loop v6.1 · inventory-safe
+print("[JobLoop] loading v6.1")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -34,14 +34,12 @@ local Rem = RS:FindFirstChild("Remotes")
 local RF = Rem and Rem:FindFirstChild("Functions")
 local RE = Rem and Rem:FindFirstChild("Events")
 
--- ================= log =================
 local logLines, LOG_MAX = {}, 300
 local function log(msg)
 	logLines[#logLines + 1] = ("%s %s"):format(os.date("%H:%M:%S"), tostring(msg))
 	if #logLines > LOG_MAX then table.remove(logLines, 1) end
 end
 
--- ================= remotes =================
 local function call(name, ...)
 	if not RF then return false, "no Functions" end
 	local f = RF:FindFirstChild(name)
@@ -69,6 +67,13 @@ local function field(t, name, default)
 	return default
 end
 
+local function safeGet(t, k)
+	if type(t) ~= "table" then return nil, false end
+	local ok, v = pcall(function() return t[k] end)
+	if not ok then return nil, false end
+	return v, true
+end
+
 local function arrItems(t, max)
 	max = max or 200
 	local out = {}
@@ -87,6 +92,9 @@ local function arrItems(t, max)
 	end
 	return out
 end
+
+local invCache = { at = 0, items = nil }
+local function invalidateInventory() invCache.at = 0; invCache.items = nil end
 
 local function rawData()
 	if ClientData and ClientData.Get then
@@ -119,10 +127,13 @@ local function getOffers(cj)
 	return out
 end
 
-local function getInventory()
+local function getInventory(force)
+	local now = os.clock()
+	if not force and invCache.items and now - invCache.at < 3 then return invCache.items end
 	local d = rawData()
-	if not d then return {} end
-	return arrItems(field(d, "Inventory", nil), 200)
+	local items = d and arrItems(field(d, "Inventory", nil), 200) or {}
+	invCache.items, invCache.at = items, now
+	return items
 end
 
 local function getTasks(job)
@@ -130,34 +141,92 @@ local function getTasks(job)
 end
 
 -- ================= item helpers =================
-local function itemCategory(item)
-	local id = tostring(field(item, "ItemId", "") or "")
-	local base = id:match("^(.-)%-stock$")
-	if base then
-		local seg = base:match("([^%-]+)$")
-		if seg then return (seg:gsub("^%l", string.upper)) end
+local CAT_ALIAS = {
+	Engine = "Block", EngineBlock = "Block", Motor = "Block",
+	Intake = "IntakeManifold", Exhaust = "ExhaustManifold",
+	Valve = "ValveCover", Wire = "Wiring", Harness = "Wiring",
+	Gearbox = "Transmission", Computer = "ECU",
+}
+local KNOWN_CATS = {
+	Wiring = true, IntakeManifold = true, ExhaustManifold = true,
+	ValveCover = true, Block = true, EngineBlock = true, Radiator = true,
+	Transmission = true, Battery = true, ECU = true,
+}
+
+local function canonCat(c)
+	if type(c) ~= "string" or c == "" then return nil end
+	c = c:gsub("[%s_]+", "")
+	c = (c:gsub("^%l", string.upper))
+	if CAT_ALIAS[c] then return CAT_ALIAS[c] end
+	return c
+end
+
+local function catFromId(id)
+	if type(id) ~= "string" then return nil end
+	local segs = {}
+	for seg in id:gmatch("[^%-]+") do segs[#segs + 1] = seg end
+	for i = #segs, 1, -1 do
+		local raw = segs[i]
+		local c = canonCat(raw)
+		if c and (KNOWN_CATS[raw] or KNOWN_CATS[c]) then return c end
 	end
-	local c = field(item, "Class", nil)
-	if typeof(c) == "string" and c ~= "" then return c end
+	return nil
+end
+
+local function itemCategory(item)
+	local c = catFromId(safeGet(item, "ItemId"))
+	if c then return c end
+	local md = safeGet(item, "Metadata")
+	for _, k in ipairs({ "Category", "EngineCategory", "Class", "Type" }) do
+		c = canonCat(safeGet(md, k)) or canonCat(safeGet(item, k))
+		if c and KNOWN_CATS[c] then return c end
+	end
 	return nil
 end
 
 local function itemDamage(item)
-	local md = field(item, "Metadata", nil)
-	if type(md) == "table" then
-		local d = field(md, "Damage", nil)
-		if type(d) == "number" then return d end
+	local md = safeGet(item, "Metadata")
+	local d = safeGet(md, "Damage") or safeGet(item, "Damage") or safeGet(md, "Condition")
+	if type(d) == "number" then return d end
+	local id = safeGet(item, "ItemId")
+	if type(id) == "string" then
+		local q = id:match("([^%-]+)$")
+		if q then
+			q = q:lower()
+			if q:find("scrap") or q:find("broken") or q:find("damaged") then return 10 end
+			if q:find("used") or q:find("worn") then return 55 end
+		end
 	end
 	return 100
 end
 
 local function itemEngine(item)
-	local md = field(item, "Metadata", nil)
-	if type(md) == "table" then
-		local e = field(md, "EngineId", nil)
+	local md = safeGet(item, "Metadata")
+	local e = safeGet(md, "EngineId") or safeGet(md, "Engine") or safeGet(item, "EngineId")
+	if typeof(e) == "string" then return e end
+	local lo = safeGet(md, "Loadout")
+	if type(lo) == "table" then
+		e = safeGet(lo, "EngineId")
 		if typeof(e) == "string" then return e end
 	end
 	return nil
+end
+
+local function itemUUID(item)
+	local md = safeGet(item, "Metadata")
+	for _, k in ipairs({ "UUID", "Uuid", "uuid", "Guid", "GUID", "Id" }) do
+		local v = safeGet(item, k) or safeGet(md, k)
+		if typeof(v) == "string" and v ~= "" then return v end
+	end
+	return nil
+end
+
+local function engineScore(item, engineId)
+	if not engineId then return 1 end
+	local e = itemEngine(item)
+	if e == engineId then return 2 end
+	if e == nil then return 1 end
+	return 0
 end
 
 local function isScrapped(cat, dmg)
@@ -217,19 +286,23 @@ local function findJobCar(jobId)
 	return nil
 end
 
+local machineCache = { at = 0, list = nil }
 local function machineModels()
+	if machineCache.list and os.clock() - machineCache.at < 5 then return machineCache.list end
 	local out = {}
 	local debris = WS:FindFirstChild("__DEBRIS")
 	local interiors = debris and debris:FindFirstChild("PlayerShopInteriors")
-	if not interiors then return out end
-	for _, shop in ipairs(interiors:GetChildren()) do
-		local mf = shop:FindFirstChild("_MACHINES")
-		if mf then
-			for _, m in ipairs(mf:GetChildren()) do
-				if m:IsA("Model") then out[#out + 1] = m end
+	if interiors then
+		for _, shop in ipairs(interiors:GetChildren()) do
+			local mf = shop:FindFirstChild("_MACHINES")
+			if mf then
+				for _, m in ipairs(mf:GetChildren()) do
+					if m:IsA("Model") then out[#out + 1] = m end
+				end
 			end
 		end
 	end
+	machineCache.list, machineCache.at = out, os.clock()
 	return out
 end
 
@@ -255,7 +328,6 @@ local function machineForFactor(factor)
 	return nil
 end
 
--- removal order: wiring → intake → exhaust → valve cover → engine → radiator
 local REMOVE_ORDER = {
 	"Wiring", "IntakeManifold", "ExhaustManifold", "ValveCover", "Block", "EngineBlock", "Radiator",
 }
@@ -317,6 +389,29 @@ local function findDetached(cat)
 	return nil
 end
 
+local function anyLoose(cat)
+	if findDetached(cat) then return true end
+	local debris = WS:FindFirstChild("__DEBRIS")
+	local loose = debris and debris:FindFirstChild("LooseParts")
+	if loose then
+		for _, root in ipairs(loose:GetChildren()) do
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:GetAttribute("EngineCategory") == cat then return true end
+			end
+		end
+	end
+	return false
+end
+
+local function waitForLoose(cat, secs)
+	local t0 = os.clock()
+	while os.clock() - t0 < secs do
+		if anyLoose(cat) then return true end
+		task.wait(0.25)
+	end
+	return false
+end
+
 local function collectLoose(car)
 	local out, seen = {}, {}
 	local debris = WS:FindFirstChild("__DEBRIS")
@@ -326,8 +421,7 @@ local function collectLoose(car)
 		seen[inst] = true
 		if car and inst:IsDescendantOf(car) then return end
 		out[#out + 1] = {
-			inst = inst,
-			cat = cat,
+			inst = inst, cat = cat,
 			dmg = tonumber(inst:GetAttribute("Damage")) or 100,
 			rust = tonumber(inst:GetAttribute("Rust")) or 0,
 		}
@@ -359,8 +453,7 @@ local function engineParts(car)
 			if not seen[top] then
 				seen[top] = true
 				out[#out + 1] = {
-					inst = top,
-					cat = cat,
+					inst = top, cat = cat,
 					dmg = tonumber(top:GetAttribute("Damage")) or 100,
 					rust = tonumber(top:GetAttribute("Rust")) or 0,
 				}
@@ -370,9 +463,8 @@ local function engineParts(car)
 	return out
 end
 
--- ================= detach / install (confirmed shapes) =================
+-- ================= detach / install =================
 local sigCache = { detach = 3, install = 1 }
-
 local detachShapes = {
 	function(car, p) return call("DetachEnginePart", car, p, nil) end,
 	function(car, p) return call("DetachEnginePart", car, p) end,
@@ -434,25 +526,42 @@ local function install(car, part, cat)
 	return false
 end
 
-local function withdraw(cat, engineId)
-	local best = nil
+-- ================= withdraw =================
+local triedWithdraw = {}
+local function withdraw(cat, job, engineId)
+	local candidates = {}
 	for _, item in ipairs(getInventory()) do
 		if itemCategory(item) == cat then
+			local score = engineScore(item, engineId)
 			local dmg = itemDamage(item)
-			local eng = itemEngine(item)
-			local engOk = (engineId == nil or eng == nil or eng == engineId)
-			if engOk and not isScrapped(cat, dmg) then
-				if not best or dmg > best.dmg then best = { item = item, dmg = dmg } end
+			local uuid = itemUUID(item)
+			if score > 0 and not isScrapped(cat, dmg) and uuid
+				and (not triedWithdraw[uuid] or os.clock() - triedWithdraw[uuid] > 90) then
+				candidates[#candidates + 1] = { item = item, uuid = uuid, dmg = dmg, score = score }
 			end
 		end
 	end
-	if not best then return false end
-	local uuid = field(best.item, "UUID", nil)
-	if not uuid then return false end
-	log(("withdraw %s %s dmg %d"):format(cat, tostring(uuid):sub(1, 8), best.dmg))
-	call("WithdrawPart", uuid)
-	task.wait(0.6)
-	return true
+	table.sort(candidates, function(a, b)
+		if a.score ~= b.score then return a.score > b.score end
+		return a.dmg > b.dmg
+	end)
+	for _, c in ipairs(candidates) do
+		triedWithdraw[c.uuid] = os.clock()
+		log(("withdraw %s %s dmg %d"):format(cat, c.uuid:sub(1, 8), c.dmg))
+		local ok, res = call("WithdrawPart", c.uuid)
+		local good = ok == true and res ~= false
+		if typeof(res) == "string" then
+			local lo = res:lower()
+			if lo:find("fail") or lo:find("error") or lo:find("no ") then good = false end
+		end
+		if good and waitForLoose(cat, 2.5) then
+			invalidateInventory()
+			log("  withdraw confirmed")
+			return true
+		end
+		log(("  withdraw unconfirmed (%s)"):format(tostring(res)))
+	end
+	return false
 end
 
 -- ================= machines =================
@@ -505,7 +614,7 @@ local function runMachineBatch(entries, factor)
 	log(("machine %s: %d/%d done"):format(machine.Name, okc, #entries))
 end
 
--- ================= pipeline state =================
+-- ================= state =================
 local pipe = { id = nil, phase = "teardown", stuck = 0, retries = 0 }
 local function resetPipe(id)
 	pipe = { id = id, phase = "teardown", stuck = 0, retries = 0 }
@@ -551,6 +660,18 @@ local function orderOnce(job)
 	log(("order parts → %s %s"):format(tostring(ok), tostring(res)))
 end
 
+local supplyCool = {}
+local function ensurePart(cat, job)
+	local jobId = tostring(field(job, "Id", "") or "")
+	local key = jobId .. "|" .. cat
+	local t = os.clock()
+	if supplyCool[key] and t - supplyCool[key] < 8 then return false end
+	supplyCool[key] = t
+	if withdraw(cat, job, jobEngineId(job)) then return true end
+	orderOnce(job)
+	return false
+end
+
 local function findDeliveryBox()
 	local best
 	for _, b in ipairs(CS:GetTagged("PartDeliveryBox")) do
@@ -565,11 +686,13 @@ local function findDeliveryBox()
 end
 
 local function openIfBox()
+	if not ready("box", 3) then return false end
 	local box = findDeliveryBox()
 	if not box then return false end
 	local id = box:GetAttribute("DeliveryId")
 	local ok = call("OpenPartDelivery", id)
 	log(("open delivery %s → %s"):format(tostring(id), tostring(ok)))
+	invalidateInventory()
 	task.wait(0.6)
 	return true
 end
@@ -624,7 +747,6 @@ local function assemblePass(car)
 end
 
 local function repairRound(car, job)
-	local engineId = jobEngineId(job)
 	local loose = collectLoose(car)
 	local live = {}
 	for _, e in ipairs(loose) do
@@ -642,7 +764,7 @@ local function repairRound(car, job)
 				if o.cat == e.cat and not isScrapped(o.cat, o.dmg) then haveGood = true end
 			end
 			if not haveGood then
-				if not withdraw(e.cat, engineId) then orderOnce(job) end
+				ensurePart(e.cat, job)
 				return true
 			end
 		end
@@ -738,8 +860,7 @@ local function autoStep()
 		local need = false
 		for cat in pairs(taskCats(job)) do
 			if not findInstalled(car, cat) and not findDetached(cat) then
-				local engineId = jobEngineId(job)
-				if not withdraw(cat, engineId) then orderOnce(job) end
+				ensurePart(cat, job)
 				need = true
 				break
 			end
@@ -799,18 +920,12 @@ end
 
 -- ================= UI =================
 local C = {
-	bg = Color3.fromRGB(18, 18, 22),
-	header = Color3.fromRGB(30, 30, 36),
-	panel = Color3.fromRGB(26, 26, 32),
-	surface = Color3.fromRGB(44, 44, 54),
-	text = Color3.fromRGB(238, 238, 244),
-	muted = Color3.fromRGB(148, 148, 162),
-	accent = Color3.fromRGB(96, 126, 255),
-	ok = Color3.fromRGB(92, 214, 132),
-	bad = Color3.fromRGB(226, 74, 74),
-	line = Color3.fromRGB(64, 64, 78),
+	bg = Color3.fromRGB(18, 18, 22), header = Color3.fromRGB(30, 30, 36),
+	panel = Color3.fromRGB(26, 26, 32), surface = Color3.fromRGB(44, 44, 54),
+	text = Color3.fromRGB(238, 238, 244), muted = Color3.fromRGB(148, 148, 162),
+	accent = Color3.fromRGB(96, 126, 255), ok = Color3.fromRGB(92, 214, 132),
+	bad = Color3.fromRGB(226, 74, 74), line = Color3.fromRGB(64, 64, 78),
 }
-
 local W, H, SIDEBAR = 720, 540, 104
 
 local gui = Instance.new("ScreenGui")
@@ -849,7 +964,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB LOOP"
+title.Text = "JOB LOOP v6.1"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(110, 32)
 title.BackgroundTransparency = 1
@@ -949,7 +1064,6 @@ end
 
 local CW = W - SIDEBAR - 50
 
--- JOB
 local jobTab = tabs["JOB"]
 local offersFrame = Instance.new("ScrollingFrame")
 offersFrame.Position = UDim2.fromOffset(10, 10)
@@ -972,7 +1086,6 @@ local activeLabel = label(jobTab, "…", 12, 182, CW, 110, C.text)
 label(jobTab, "TASKS", 12, 296, 60, 14, C.muted, 9)
 local taskLabel = label(jobTab, "", 12, 312, CW, 120, C.muted)
 
--- BAY
 local bayTab = tabs["BAY"]
 label(bayTab, "ENGINE BAY", 12, 10, 120, 14, C.muted, 9)
 local bayList = label(bayTab, "…", 12, 28, CW, 240, C.text)
@@ -1027,7 +1140,6 @@ button("Assemble", bayTab, 310, 320, 100, 26, Color3.fromRGB(50, 110, 70)).Mouse
 	if job then task.spawn(manualAssemble, job) end
 end)
 
--- TRAVEL
 local travelTab = tabs["TRAVEL"]
 local travelLog = label(travelTab, "TravelToLocation(name)", 12, 186, CW, 40, C.muted)
 local placeList = { "YourGarage", "PartsStore", "PerformanceShop", "PaintShop",
@@ -1060,7 +1172,6 @@ button("Go", travelTab, 320, 150, 60, 28, C.accent).MouseButton1Click:Connect(fu
 	travelLog.Text = ("%s → %s %s"):format(name, tostring(ok), tostring(res))
 end)
 
--- LOG
 local logTab = tabs["LOG"]
 local logFrame = Instance.new("ScrollingFrame")
 logFrame.Position = UDim2.fromOffset(10, 10)
