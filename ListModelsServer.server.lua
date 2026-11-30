@@ -1,5 +1,5 @@
--- Job Loop v17 · engine-aware part matching
-print("[JobLoop] loading v17")
+-- Job Loop v18 · crash fix + complete gating
+print("[JobLoop] loading v18")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -45,7 +45,10 @@ local COMPLETE_RETRY = 3
 
 local gui = nil
 local state = { auto = true, busy = false, action = "starting", job = nil }
-local pipe = { id = nil, phase = "teardown", stuck = 0, retries = 0, stalled = 0, ordered = false, warned = false }
+local pipe = {
+	id = nil, phase = "teardown", didWork = false,
+	stuck = 0, retries = 0, stalled = 0, ordered = false, warned = false
+}
 local lastPhaseSig = ""
 
 local supplyRunning = false
@@ -203,7 +206,7 @@ end
 local function catFromId(id)
 	if type(id) ~= "string" then return nil end
 	local segs = {}
-	for seg in id:gmatch("[^%-]+") do segs[#segs + 1] = seg end
+	for seg in id:gmatch("[^%-_]+") do segs[#segs + 1] = seg end
 	for i = #segs, 1, -1 do
 		local raw = segs[i]
 		local c = canonCat(raw)
@@ -238,7 +241,7 @@ local function itemDamage(item)
 	if type(d) == "number" then return d end
 	local id = safeGet(item, "ItemId")
 	if type(id) == "string" then
-		local q = id:match("([^%-]+)$")
+		local q = id:match("([^%-_]+)$")
 		if q then
 			q = q:lower()
 			if q:find("scrap") or q:find("broken") or q:find("damaged") then return 10 end
@@ -423,10 +426,11 @@ local function jobEngineId(job)
 	local md = field(v, "Metadata", nil)
 	if type(md) ~= "table" then return nil end
 	local lo = field(md, "Loadout", nil)
-	if type(lo) ~= "table" then return nil end
-	local e = field(lo, "EngineId", nil)
-	if typeof(e) == "string" and e ~= "" then return e end
-	e = field(md, "EngineId", nil) or field(md, "Engine", nil)
+	if type(lo) == "table" then
+		local e = field(lo, "EngineId", nil)
+		if typeof(e) == "string" and e ~= "" then return e end
+	end
+	local e = field(md, "EngineId", nil) or field(md, "Engine", nil)
 	if typeof(e) == "string" and e ~= "" then return e end
 	return nil
 end
@@ -936,10 +940,8 @@ local function install(car, part, cat, engineId)
 			list[i].fn(car, part)
 			local now = findInstalled(car, cat)
 			if now and now ~= had then
-				local instScore, instEng = entryEngineScore(engineDataForInstance and {
-					engSet = select(1, engineDataForInstance(now)),
-					engPrimary = select(2, engineDataForInstance(now)),
-				} or nil, engineId)
+				local eset, eprimary = engineDataForInstance(now)
+				local instScore, instEng = engineScoreSet(eset, eprimary, engineId)
 				if not engineId or instScore > 0 then
 					installIdx[key] = i
 					epCache.at, looseCache.at, missCache.at = 0, 0, 0
@@ -1087,10 +1089,20 @@ local function previewNeed(job)
 	if ok and type(res) == "table" then
 		log("preview " .. tostring(id):sub(1, 8) .. " keys " .. brief(res))
 		local a = res
-		if type(safeGet(res, "Parts")) == "table" then a = safeGet(res, "Parts")
-		elseif type(safeGet(res, "Items")) == "table" then a = safeGet(res, "Items")
+		if type(safeGet(res, "Items")) == "table" then a = safeGet(res, "Items")
+		elseif type(safeGet(res, "Parts")) == "table" then a = safeGet(res, "Parts")
 		elseif type(safeGet(res, "RequiredParts")) == "table" then a = safeGet(res, "RequiredParts")
 		elseif type(safeGet(res, "Required")) == "table" then a = safeGet(res, "Required") end
+
+		local first = arrItems(a, 1)[1]
+		if first ~= nil then
+			if type(first) == "table" then
+				log("preview item1 " .. brief(first))
+			else
+				log("preview item1 " .. tostring(first))
+			end
+		end
+
 		for _, v in ipairs(arrItems(a, 32)) do
 			if type(v) == "string" then
 				local c = catFromId(v)
@@ -1121,7 +1133,6 @@ local function buyDirect(cat, job)
 		skus[#skus + 1] = s
 	end
 
-	-- exact preview SKU first, then engine-specific, then generic fallback
 	add(list[cat])
 	if eng then
 		add(tostring(eng) .. "-" .. cat)
@@ -1238,10 +1249,13 @@ end
 
 -- ================= pipeline =================
 local function resetPipe(id)
-	pipe = { id = id, phase = "teardown", stuck = 0, retries = 0, stalled = 0, ordered = false, warned = false }
+	pipe = {
+		id = id, phase = "teardown", didWork = false,
+		stuck = 0, retries = 0, stalled = 0, ordered = false, warned = false
+	}
 	lastPhaseSig = ""
 	supplyAttempted = {}
-	completeAt[id] = nil
+	if id ~= nil then completeAt[id] = nil end
 end
 
 local function acceptOffer(off)
@@ -1399,8 +1413,8 @@ local function autoStep()
 	end
 	local miss = missingParts(job)
 
-	-- Car is complete: try completion. If tasks still incomplete, remove wrong-engine parts.
-	if #miss == 0 then
+	-- Only complete after the pipeline actually ran.
+	if #miss == 0 and pipe.didWork then
 		local now = os.clock()
 		local last = completeAt[jobId] or 0
 		if now - last >= COMPLETE_RETRY then
@@ -1426,9 +1440,11 @@ local function autoStep()
 		local empty, prog = teardownPass(car)
 		if empty then
 			pipe.phase, pipe.stuck, pipe.stalled = "repair", 0, 0
+			pipe.didWork = true
 			log("bay empty → repair")
 		elseif prog > 0 then
 			pipe.stuck = 0
+			pipe.didWork = true
 		else
 			pipe.phase = "repair"
 			log("teardown stalled → repair")
@@ -1455,9 +1471,11 @@ local function autoStep()
 		if none then
 			pipe.phase = "verify"
 			pipe.stalled = 0
+			pipe.didWork = true
 			log("all installed → verify")
 		elseif prog > 0 then
 			pipe.stuck = 0
+			pipe.didWork = true
 		else
 			pipe.phase = "verify"
 			log("assemble stalled → verify")
@@ -1466,7 +1484,7 @@ local function autoStep()
 	end
 
 	if pipe.phase == "verify" then
-		if #miss == 0 then
+		if #miss == 0 and pipe.didWork then
 			completeJob(job)
 			return
 		end
@@ -1480,6 +1498,7 @@ local function autoStep()
 			if prog > 0 then
 				pipe.phase = "assemble"
 				pipe.stalled = 0
+				pipe.didWork = true
 				log("verify → installed " .. prog .. " recovered part(s)")
 				return
 			end
@@ -1545,7 +1564,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB LOOP v17"
+title.Text = "JOB LOOP v18"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(110, 32)
 title.BackgroundTransparency = 1
@@ -1876,7 +1895,7 @@ local function render()
 		lines[#lines + 1] = ("engine   %s"):format(tostring(jobEngineId(job) or "?"))
 		local miss = missingParts(job)
 		lines[#lines + 1] = ("missing  %s"):format(#miss > 0 and table.concat(miss, ", ") or "none")
-		lines[#lines + 1] = ("phase    %s"):format(pipe.phase)
+		lines[#lines + 1] = ("phase    %s%s"):format(pipe.phase, pipe.didWork and " · worked" or "")
 	else
 		lines[#lines + 1] = "no active job"
 		lines[#lines + 1] = ("next offer  %s"):format(shortest((field(cj, "NextOfferAt", 0) or 0) - os.time()))
@@ -1927,7 +1946,7 @@ local function render()
 		mt[#mt + 1] = ("%s→%s"):format(f, m and m.Name or "missing")
 	end
 	bayTools.Text = table.concat(mt, "   ")
-		.. ("\nslots %d/%d/%d · engine-aware supply v17"):format(LANES.Rust, LANES.Wear, LANES.Charge)
+		.. ("\nslots %d/%d/%d · engine-aware v18"):format(LANES.Rust, LANES.Wear, LANES.Charge)
 
 	refreshLog()
 	setStatus((state.auto and "AUTO · " or "MANUAL · ") .. state.action, state.auto and C.ok or C.muted)
@@ -1993,8 +2012,8 @@ do
 	end
 	local machines = machinesByFactor()
 	log("slots rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
+	log("completion gated until teardown/repair/assemble runs")
 	log("matching: CarPartCmds.GetEngineId + CompatibleEngines")
-	log("wrong installed parts are detached when missing 0 but tasks incomplete")
 	for _, f in ipairs(FACTORS) do
 		local m = machines[f]
 		log(f .. " machine: " .. (m and m.Name or "missing"))
