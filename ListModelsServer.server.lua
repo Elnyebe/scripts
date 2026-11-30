@@ -1,5 +1,5 @@
--- Universal Trace v1 · QUIET
-print("[Trace] loading v1 quiet")
+-- Universal Trace v1 · QUIET + WORKING COPY
+print("[Trace] loading v1 quiet copy")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -88,9 +88,12 @@ S.globalWrapped = S.globalWrapped or {}
 
 S.cats = S.cats or {}
 S.cats.REMOTE = true
+S.cats.EVENT = false
+S.cats.BIND = false
+S.cats.GLOBAL = false
 S.cats.WORLD = false
 S.cats.MODULE = true
-S.cats.DATA = true
+S.cats.DATA = false
 S.cats.WORLD_ALL = false
 
 local cfg = S.cats
@@ -98,7 +101,7 @@ local cfg = S.cats
 local logs = {}
 local views = {}
 local lastDataSet = {}
-local LOG_MAX = 900
+local LOG_MAX = 700
 local dirty = true
 local lastEmit = {}
 
@@ -110,6 +113,52 @@ local NOISY_REMOTE = {
 	PlayerDataUpdated = true,
 	TimeUpdated = true,
 	Ping = true,
+	CustomerJobsUpdated = true,
+	OffersUpdated = true,
+	ActiveJobsUpdated = true,
+	JobUpdated = true,
+	TaskUpdated = true,
+	CarUpdated = true,
+	VehicleUpdated = true,
+	PartUpdated = true,
+	DeliveryUpdated = true,
+	PartDeliveryUpdated = true,
+	Notification = true,
+	Notify = true,
+	Toast = true,
+	Message = true,
+	Chat = true,
+	Sound = true,
+	Effect = true,
+	Camera = true,
+	StatsUpdated = true,
+	DataUpdated = true,
+	Autosave = true,
+}
+
+local IMPORTANT_REMOTE = {
+	AcceptCustomerJob = true,
+	CompleteCustomerJob = true,
+	BuyStorePart = true,
+	WithdrawPart = true,
+	DetachEnginePart = true,
+	DetachChassisPart = true,
+	InstallEngineComponent = true,
+	InstallChassisPart = true,
+	RepairPart = true,
+}
+
+local CLEAN_BLOCK = {
+	"WORLD ",
+	"BIND ",
+	"GLOBAL ",
+	"DATA ",
+	"OnClientEvent",
+	"trace ready",
+	"run the downloaded script now",
+	"hooks=",
+	"hook failed",
+	"more data change",
 }
 
 local function emit(cat, msg, dedupeOverride)
@@ -124,6 +173,10 @@ local function emit(cat, msg, dedupeOverride)
 		dedupe = 0
 		if cat == "WORLD" then dedupe = 0.05 end
 		if cat == "DATA" then dedupe = 0.4 end
+		if cat == "MODULE" then dedupe = 0.08 end
+		if cat == "EVENT" then dedupe = 0.12 end
+		if cat == "BIND" then dedupe = 0.12 end
+		if cat == "GLOBAL" then dedupe = 0.12 end
 	end
 
 	if dedupe > 0 and lastEmit[sig] and now - lastEmit[sig] < dedupe then return end
@@ -145,6 +198,8 @@ local function logCat(cat, msg, dedupe)
 end
 
 local clearLogs = function() end
+local cleanLines = function() return {} end
+local copyText = function() end
 
 local function remoteDedupe(inst)
 	local n = inst and inst.Name or ""
@@ -161,13 +216,18 @@ local function pathOf(o)
 
 	local ok, full = pcall(function() return o:GetFullName() end)
 	if ok and type(full) == "string" and full ~= "" then
-		if #full > 120 then return "..." .. full:sub(#full - 116) end
+		if #full > 80 then return "..." .. full:sub(#full - 76) end
 		return full
 	end
 
 	local okName, name = pcall(function() return o.Name end)
 	local okClass, className = pcall(function() return o.ClassName end)
 	return (okClass and className or "Instance") .. ":" .. (okName and name or "?")
+end
+
+local function remoteName(o)
+	local ok, n = pcall(function() return o.Name end)
+	return ok and tostring(n) or "?"
 end
 
 local function num(n)
@@ -183,8 +243,8 @@ end
 local function fmtVal(v, depth, seen, maxDepth, maxKeys)
 	depth = depth or 0
 	seen = seen or {}
-	maxDepth = maxDepth or 2
-	maxKeys = maxKeys or 14
+	maxDepth = maxDepth or 1
+	maxKeys = maxKeys or 8
 
 	if v == nil then return "nil" end
 
@@ -206,26 +266,13 @@ local function fmtVal(v, depth, seen, maxDepth, maxKeys)
 		return "Vector2(" .. num(v.X) .. "," .. num(v.Y) .. ")"
 	end
 
-	if t == "Color3" then
-		return ("Color3(%s,%s,%s)"):format(num(v.R), num(v.G), num(v.B))
-	end
-
-	if t == "UDim2" then
-		return ("UDim2(%s,%s,%s,%s)"):format(
-			num(v.X.Scale), num(v.X.Offset), num(v.Y.Scale), num(v.Y.Offset))
-	end
-
-	if t == "EnumItem" then
-		return tostring(v)
-	end
-
 	if type(v) == "number" then return num(v) end
 	if type(v) == "boolean" then return v and "true" or "false" end
 	if type(v) == "function" then return "function" end
 
 	if type(v) == "string" then
 		local s = v
-		if #s > 140 then s = s:sub(1, 137) .. "..." end
+		if #s > 100 then s = s:sub(1, 97) .. "..." end
 		s = s:gsub("\\", "\\\\")
 		s = s:gsub('"', '\\"')
 		s = s:gsub("\n", "\\n")
@@ -280,7 +327,7 @@ local function fmtPack(a, from, maxDepth, maxKeys)
 	from = from or 1
 	local out = {}
 	for i = from, a.n do
-		out[#out + 1] = fmtVal(a[i], 0, nil, maxDepth or 2, maxKeys or 14)
+		out[#out + 1] = fmtVal(a[i], 0, nil, maxDepth or 1, maxKeys or 8)
 	end
 	return table.concat(out, ", ")
 end
@@ -402,9 +449,9 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "UNIVERSAL TRACE v1 · QUIET"
-title.Position = UDim2.fromOffset(14, 0)
-title.Size = UDim2.fromOffset(210, 34)
+title.Text = "TRACE v1 · QUIET"
+title.Position = UDim2.fromOffset(12, 0)
+title.Size = UDim2.fromOffset(190, 34)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 13
@@ -414,8 +461,8 @@ title.Parent = head
 
 local statusLabel = Instance.new("TextLabel")
 statusLabel.Text = "start"
-statusLabel.Position = UDim2.fromOffset(220, 0)
-statusLabel.Size = UDim2.new(1, -440, 1, 0)
+statusLabel.Position = UDim2.fromOffset(208, 0)
+statusLabel.Size = UDim2.new(1, -570, 1, 0)
 statusLabel.BackgroundTransparency = 1
 statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextSize = 10
@@ -454,9 +501,21 @@ local function button(text, parent, x, y, w, h, color)
 	return b
 end
 
-local pauseBtn = button("PAUSE", head, W - 184, 6, 62, 22, Color3.fromRGB(80, 80, 96))
-local clearBtn = button("CLEAR", head, W - 116, 6, 48, 22, C.surface)
-local killBtn = button("KILL", head, W - 62, 6, 50, 22, Color3.fromRGB(130, 38, 38))
+local cleanBtn = button("Copy CLEAN", head, 420, 6, 110, 22, C.accent)
+local pauseBtn = button("PAUSE", head, 536, 6, 62, 22, Color3.fromRGB(80, 80, 96))
+local clearBtn = button("CLEAR", head, 604, 6, 48, 22, C.surface)
+local killBtn = button("KILL", head, 698, 6, 52, 22, Color3.fromRGB(130, 38, 38))
+
+cleanBtn.MouseButton1Click:Connect(function()
+	local text = table.concat(cleanLines(), "\n")
+	copyText(text, function(msg, col)
+		setStatus(msg, col)
+		cleanBtn.Text = msg
+		task.delay(1.3, function()
+			if cleanBtn.Parent then cleanBtn.Text = "Copy CLEAN" end
+		end)
+	end)
+end)
 
 pauseBtn.MouseButton1Click:Connect(function()
 	S.paused = not S.paused
@@ -492,7 +551,9 @@ content.BorderSizePixel = 0
 content.Parent = win
 Instance.new("UICorner", content).CornerRadius = UDim.new(0, 8)
 
-local tabNames = { "ALL", "REMOTE", "WORLD", "MODULE", "DATA", "TOOLS" }
+local tabNames = {
+	"ALL", "REMOTE", "EVENT", "BIND", "GLOBAL", "WORLD", "MODULE", "DATA", "TOOLS"
+}
 local tabs, tabButtons = {}, {}
 
 for i, name in ipairs(tabNames) do
@@ -515,10 +576,143 @@ for i, name in ipairs(tabNames) do
 	end)
 end
 
-local function clip(text)
-	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
-	if type(toclipboard) == "function" and pcall(toclipboard, text) then return true end
+-- fallback panel when executor blocks clipboard
+local manualFrame = Instance.new("Frame")
+manualFrame.Position = UDim2.fromOffset(10, 42)
+manualFrame.Size = UDim2.fromOffset(W - SIDEBAR - 28, H - 52)
+manualFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+manualFrame.BorderSizePixel = 0
+manualFrame.Visible = false
+manualFrame.ZIndex = 20
+manualFrame.Parent = win
+Instance.new("UICorner", manualFrame).CornerRadius = UDim.new(0, 8)
+
+local manualBox = Instance.new("TextBox")
+manualBox.Position = UDim2.fromOffset(8, 34)
+manualBox.Size = UDim2.new(1, -16, 1, -44)
+manualBox.BackgroundTransparency = 1
+manualBox.Font = Enum.Font.Code
+manualBox.TextSize = 10
+manualBox.TextXAlignment = Enum.TextXAlignment.Left
+manualBox.TextYAlignment = Enum.TextYAlignment.Top
+manualBox.TextWrapped = true
+pcall(function() manualBox.MultiLine = true end)
+pcall(function() manualBox.ClearTextOnFocus = false end)
+manualBox.TextColor3 = C.text
+manualBox.Text = ""
+manualBox.ZIndex = 21
+manualBox.Parent = manualFrame
+
+local manualInfo = Instance.new("TextLabel")
+manualInfo.Text = "Clipboard blocked. Select all text below and copy manually."
+manualInfo.Position = UDim2.fromOffset(8, 6)
+manualInfo.Size = UDim2.new(1, -80, 0, 24)
+manualInfo.BackgroundTransparency = 1
+manualInfo.Font = Enum.Font.Gotham
+manualInfo.TextSize = 10
+manualInfo.TextXAlignment = Enum.TextXAlignment.Left
+manualInfo.TextColor3 = C.warn
+manualInfo.ZIndex = 21
+manualInfo.Parent = manualFrame
+
+local manualClose = button("X", manualFrame, W - SIDEBAR - 72, 6, 40, 22, Color3.fromRGB(120, 40, 40))
+manualClose.ZIndex = 21
+manualClose.MouseButton1Click:Connect(function()
+	manualFrame.Visible = false
+end)
+
+local function setClipboard(text)
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+	local setters = {}
+
+	local function add(name, fn)
+		if type(fn) == "function" then
+			setters[#setters + 1] = { name = name, fn = fn }
+		end
+	end
+
+	add("setclipboard", setclipboard)
+	add("toclipboard", toclipboard)
+	add("genv.setclipboard", env.setclipboard)
+	add("genv.toclipboard", env.toclipboard)
+
+	local syn = env.syn or _G.syn
+	if type(syn) == "table" then
+		add("syn.set_clipboard", syn.set_clipboard)
+		add("syn.setclipboard", syn.setclipboard)
+	end
+
+	local fluxus = env.fluxus or _G.fluxus
+	if type(fluxus) == "table" then
+		add("fluxus.setclipboard", function(s) return fluxus:setclipboard(s) end)
+		add("fluxus.set_clipboard", function(s) return fluxus:set_clipboard(s) end)
+	end
+
+	for _, s in ipairs(setters) do
+		local ok = pcall(s.fn, text)
+		if ok then return true, s.name end
+	end
+
+	return false, nil
+end
+
+local function saveText(text)
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+	local name = "UniversalTrace_" .. os.date("%Y%m%d_%H%M%S") .. ".txt"
+
+	if type(writefile) == "function" then
+		local ok = pcall(writefile, name, text)
+		if ok then return true, name end
+	end
+
+	local syn = env.syn or _G.syn
+	if type(syn) == "table" and type(syn.write_file) == "function" then
+		local ok = pcall(syn.write_file, name, text)
+		if ok then return true, name end
+	end
+
+	return false, nil
+end
+
+copyText = function(text, done)
+	if type(text) ~= "string" or text == "" then text = "(empty)" end
+
+	local ok, method = setClipboard(text)
+	if ok then
+		if done then pcall(done, "Copied · " .. method, C.ok) end
+		return true
+	end
+
+	local saved, fileName = saveText(text)
+
+	manualBox.Text = text
+	manualFrame.Visible = true
+	pcall(function() manualBox:CaptureFocus() end)
+
+	if done then
+		if saved then
+			pcall(done, "Clipboard blocked · saved " .. fileName, C.warn)
+		else
+			pcall(done, "Clipboard blocked · select text", C.bad)
+		end
+	end
+
 	return false
+end
+
+cleanLines = function()
+	local out = {}
+	for _, e in ipairs(logs) do
+		local blocked = false
+		for _, bad in ipairs(CLEAN_BLOCK) do
+			if e.text:find(bad, 1, true) then
+				blocked = true
+				break
+			end
+		end
+		if not blocked then out[#out + 1] = e.text end
+	end
+	return out
 end
 
 local function makeLogView(tab, filter)
@@ -559,10 +753,12 @@ local function makeLogView(tab, filter)
 
 	local copyAll = button("Copy " .. filter, tab, 10, H - 76, 112, 26, C.accent)
 	copyAll.MouseButton1Click:Connect(function()
-		local done = clip(table.concat(view.lines, "\n"))
-		copyAll.Text = done and "Copied" or "Blocked"
-		task.delay(1.3, function()
-			if copyAll.Parent then copyAll.Text = "Copy " .. filter end
+		copyText(table.concat(view.lines, "\n"), function(msg, col)
+			copyAll.Text = msg
+			setStatus(msg, col)
+			task.delay(1.3, function()
+				if copyAll.Parent then copyAll.Text = "Copy " .. filter end
+			end)
 		end)
 	end)
 
@@ -577,20 +773,21 @@ local function makeLogView(tab, filter)
 				b.Text = "P" .. i .. " ✗"
 			else
 				local chunk = text:sub((i - 1) * per + 1, i * per)
-				local ok = chunk ~= "" and clip(("===== %s PART %d/%d =====\n"):format(filter, i, n) .. chunk)
-				b.Text = "P" .. i .. (ok and " ✓" or " ✗")
+				copyText(("===== %s PART %d/%d =====\n"):format(filter, i, n) .. chunk, function(msg, col)
+					b.Text = "P" .. i .. (col == C.ok and " ✓" or " ✗")
+					setStatus(msg, col)
+					task.delay(1.2, function()
+						if b.Parent then b.Text = "P" .. i end
+					end)
+				end)
 			end
-
-			task.delay(1.2, function()
-				if b.Parent then b.Text = "P" .. i end
-			end)
 		end)
 	end
 
 	return view
 end
 
-for _, name in ipairs({ "ALL", "REMOTE", "WORLD", "MODULE", "DATA" }) do
+for _, name in ipairs({ "ALL", "REMOTE", "EVENT", "BIND", "GLOBAL", "WORLD", "MODULE", "DATA" }) do
 	makeLogView(tabs[name], name)
 end
 
@@ -624,50 +821,46 @@ toggleButton("REMOTE", "REMOTE", 12, 12)
 toggleButton("WORLD", "WORLD", 170, 12)
 toggleButton("MODULE", "MODULE", 328, 12)
 toggleButton("DATA", "DATA", 486, 12)
+
 toggleButton("WORLD ALL", "WORLD_ALL", 12, 48)
-
-local function focusLines()
-	local out = {}
-	for _, e in ipairs(logs) do
-		if e.cat ~= "WORLD" then out[#out + 1] = e.text end
-	end
-	return out
-end
-
-button("Copy FOCUS", toolTab, 170, 48, 150, 28, C.accent).MouseButton1Click:Connect(function()
-	local done = clip(table.concat(focusLines(), "\n"))
-	setStatus(done and "FOCUS copied" or "clipboard blocked", done and C.ok or C.bad)
+button("Copy FOCUS", toolTab, 170, 48, 140, 28, C.accent).MouseButton1Click:Connect(function()
+	copyText(table.concat(cleanLines(), "\n"), function(msg, col)
+		setStatus(msg, col)
+	end)
 end)
+toggleButton("EVENT", "EVENT", 328, 48)
+toggleButton("BIND", "BIND", 486, 48)
+toggleButton("GLOBAL", "GLOBAL", 12, 84)
 
 local function dump(name, value)
-	emit("DATA", "DUMP " .. name .. " = " .. fmtVal(value, 0, nil, 6, 250))
+	emit("DATA", "DUMP " .. name .. " = " .. fmtVal(value, 0, nil, 5, 120))
 end
 
-button("Dump PartStoreCatalog", toolTab, 12, 96, 170, 28, C.surface).MouseButton1Click:Connect(function()
+button("Dump PartStoreCatalog", toolTab, 12, 126, 170, 28, C.surface).MouseButton1Click:Connect(function()
 	dump("PartStoreCatalog", reqPath(Modules, "PartStoreCatalog"))
 end)
 
-button("Dump PartVariants", toolTab, 190, 96, 150, 28, C.surface).MouseButton1Click:Connect(function()
+button("Dump PartVariants", toolTab, 190, 126, 150, 28, C.surface).MouseButton1Click:Connect(function()
 	dump("PartVariants", reqPath(Shared, "Directory", "PartVariants"))
 end)
 
-button("Dump StockEngineParts", toolTab, 348, 96, 170, 28, C.surface).MouseButton1Click:Connect(function()
+button("Dump StockEngineParts", toolTab, 348, 126, 170, 28, C.surface).MouseButton1Click:Connect(function()
 	dump("StockEngineParts", reqPath(Shared, "Directory", "StockEngineParts"))
 end)
 
-button("Dump Types.Directory", toolTab, 526, 96, 170, 28, C.surface).MouseButton1Click:Connect(function()
+button("Dump Types.Directory", toolTab, 526, 126, 170, 28, C.surface).MouseButton1Click:Connect(function()
 	dump("Types.Directory", reqPath(TypesRoot, "Directory"))
 end)
 
-button("Dump ShopMachines", toolTab, 12, 132, 170, 28, C.surface).MouseButton1Click:Connect(function()
+button("Dump ShopMachines", toolTab, 12, 162, 170, 28, C.surface).MouseButton1Click:Connect(function()
 	dump("ShopMachines", reqPath(Shared, "ShopMachines"))
 end)
 
-button("Dump CarPartCmds", toolTab, 190, 132, 150, 28, C.surface).MouseButton1Click:Connect(function()
+button("Dump CarPartCmds", toolTab, 190, 162, 150, 28, C.surface).MouseButton1Click:Connect(function()
 	dump("CarPartCmds", reqPath(Modules, "CarPartCmds"))
 end)
 
-button("Dump ClientData", toolTab, 348, 132, 170, 28, C.surface).MouseButton1Click:Connect(function()
+button("Dump ClientData", toolTab, 348, 162, 170, 28, C.surface).MouseButton1Click:Connect(function()
 	local d
 	if ClientData and type(ClientData.Get) == "function" then
 		pcall(function() d = ClientData.Get(true) end)
@@ -676,9 +869,9 @@ button("Dump ClientData", toolTab, 348, 132, 170, 28, C.surface).MouseButton1Cli
 end)
 
 local toolsInfo = Instance.new("TextLabel")
-toolsInfo.Text = "QUIET: WORLD off · calls merged with returns · DATA diff only.\nUse PAUSE to stop logging, CLEAR to wipe, Copy FOCUS for REMOTE+MODULE+DATA."
-toolsInfo.Position = UDim2.fromOffset(12, 182)
-toolsInfo.Size = UDim2.fromOffset(W - SIDEBAR - 50, 80)
+toolsInfo.Text = "Default quiet mode: only REMOTE + MODULE.\nEVENT/BIND/GLOBAL/WORLD/DATA are OFF.\nCopy CLEAN copies only useful calls. If clipboard is blocked, select the fallback text."
+toolsInfo.Position = UDim2.fromOffset(12, 206)
+toolsInfo.Size = UDim2.fromOffset(W - SIDEBAR - 50, 96)
 toolsInfo.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
 toolsInfo.BorderSizePixel = 0
 toolsInfo.Font = Enum.Font.Code
@@ -724,17 +917,31 @@ local MODULE_SKIP = {
 }
 
 local MODULE_LOG_WORDS = {
-	"buy", "order", "preview", "withdraw", "store", "pickup",
-	"install", "detach", "repair", "complete", "accept",
-	"travel", "dock", "undock", "getmissing", "getengineid",
-	"categoryof", "getdirectoryentry", "findbyfactor", "dockpivot",
-	"findpart", "findsku", "getsku", "resolve", "match",
+	"buy",
+	"order",
+	"withdraw",
+	"install",
+	"detach",
+	"repair",
+	"complete",
+	"accept",
+	"getmissing",
+	"getengineid",
+	"findbyfactor",
+	"dockpivot",
 }
 
 local MODULE_RET_WORDS = {
-	"buy", "order", "preview", "withdraw", "install", "detach",
-	"repair", "complete", "accept", "travel", "dock", "getmissing",
-	"getengineid", "findpart", "findsku", "resolve", "match",
+	"buy",
+	"order",
+	"withdraw",
+	"install",
+	"detach",
+	"repair",
+	"complete",
+	"accept",
+	"getmissing",
+	"findbyfactor",
 }
 
 local function hasWord(s, words)
@@ -774,13 +981,13 @@ local function wrapModuleTable(t, label, depth, seen)
 
 				if not res[1] then
 					logCat("MODULE", "ERR " .. key .. "(" .. fmtPack(a) .. ") -> "
-						.. fmtVal(res[2], 0, nil, 2, 14))
+						.. fmtVal(res[2], 0, nil, 2, 8), 0)
 					error(res[2], 0)
 				end
 
 				if shouldLog then
 					local tail = shouldRet and (" -> " .. fmtPack(res, 2)) or ""
-					logCat("MODULE", key .. "(" .. fmtPack(a) .. ")" .. tail)
+					logCat("MODULE", key .. "(" .. fmtPack(a) .. ")" .. tail, 0.08)
 				end
 
 				return unpackPack(res, 2)
@@ -842,19 +1049,20 @@ local function installHooks()
 			replacement = function(self, ...)
 				local a = pack(...)
 				local dd = remoteDedupe(self)
+				local n = remoteName(self)
 
 				local res = pack(pcall(function()
 					return oldFire(self, unpackPack(a))
 				end))
 
 				if not res[1] then
-					logCat("REMOTE", "ERR " .. pathOf(self) .. ":FireServer(" .. fmtPack(a) .. ") -> "
-						.. fmtVal(res[2], 0, nil, 2, 14), 0)
+					logCat("REMOTE", "ERR " .. n .. ":FireServer(" .. fmtPack(a) .. ") -> "
+						.. fmtVal(res[2], 0, nil, 2, 8), 0)
 					error(res[2], 0)
 				end
 
-				logCat("REMOTE", "C>S " .. pathOf(self) .. ":FireServer(" .. fmtPack(a) .. ") -> "
-					.. fmtPack(res, 2), dd)
+				local tail = IMPORTANT_REMOTE[n] and (" -> " .. fmtPack(res, 2)) or ""
+				logCat("REMOTE", "C>S " .. n .. ":FireServer(" .. fmtPack(a) .. ")" .. tail, dd)
 				return unpackPack(res, 2)
 			end
 			oldFire = doHook("RemoteEvent.FireServer", fireTarget, replacement)
@@ -867,18 +1075,19 @@ local function installHooks()
 			replacement2 = function(self, ...)
 				local a = pack(...)
 				local dd = remoteDedupe(self)
+				local n = remoteName(self)
 
 				local res = pack(pcall(function()
 					return oldFireClient(self, unpackPack(a))
 				end))
 
 				if not res[1] then
-					logCat("REMOTE", "ERR " .. pathOf(self) .. ":FireClient(" .. fmtPack(a) .. ") -> "
-						.. fmtVal(res[2], 0, nil, 2, 14), 0)
+					logCat("EVENT", "ERR " .. n .. ":FireClient(" .. fmtPack(a) .. ") -> "
+						.. fmtVal(res[2], 0, nil, 2, 8), 0)
 					error(res[2], 0)
 				end
 
-				logCat("REMOTE", "S>C " .. pathOf(self) .. ":FireClient(" .. fmtPack(a) .. ") -> "
+				logCat("EVENT", "S>C " .. n .. ":FireClient(" .. fmtPack(a) .. ") -> "
 					.. fmtPack(res, 2), dd)
 				return unpackPack(res, 2)
 			end
@@ -895,19 +1104,20 @@ local function installHooks()
 			replacement = function(self, ...)
 				local a = pack(...)
 				local dd = remoteDedupe(self)
+				local n = remoteName(self)
 
 				local res = pack(pcall(function()
 					return oldInvoke(self, unpackPack(a))
 				end))
 
 				if not res[1] then
-					logCat("REMOTE", "ERR " .. pathOf(self) .. ":InvokeServer(" .. fmtPack(a) .. ") -> "
-						.. fmtVal(res[2], 0, nil, 2, 14), 0)
+					logCat("REMOTE", "ERR " .. n .. ":InvokeServer(" .. fmtPack(a) .. ") -> "
+						.. fmtVal(res[2], 0, nil, 2, 8), 0)
 					error(res[2], 0)
 				end
 
-				logCat("REMOTE", "C>S " .. pathOf(self) .. ":InvokeServer(" .. fmtPack(a) .. ") -> "
-					.. fmtPack(res, 2), dd)
+				local tail = IMPORTANT_REMOTE[n] and (" -> " .. fmtPack(res, 2)) or ""
+				logCat("REMOTE", "C>S " .. n .. ":InvokeServer(" .. fmtPack(a) .. ")" .. tail, dd)
 				return unpackPack(res, 2)
 			end
 			oldInvoke = doHook("RemoteFunction.InvokeServer", invokeTarget, replacement)
@@ -920,7 +1130,7 @@ local function installHooks()
 		local replacement
 		replacement = function(self, ...)
 			local a = pack(...)
-			logCat("REMOTE", "BIND Fire(" .. fmtPack(a) .. ")")
+			logCat("BIND", "Fire(" .. fmtPack(a) .. ")", 0.12)
 			return oldFire(self, unpackPack(a))
 		end
 		oldFire = doHook("BindableEvent.Fire", be.Fire, replacement)
@@ -933,7 +1143,7 @@ local function installHooks()
 		local replacement
 		replacement = function(self, ...)
 			local a = pack(...)
-			logCat("REMOTE", "BIND Invoke(" .. fmtPack(a) .. ")")
+			logCat("BIND", "Invoke(" .. fmtPack(a) .. ")", 0.12)
 			return oldInvoke(self, unpackPack(a))
 		end
 		oldInvoke = doHook("BindableFunction.Invoke", bf.Invoke, replacement)
@@ -949,7 +1159,7 @@ local function wrapGlobal(name)
 
 	local replacement = function(...)
 		local a = pack(...)
-		logCat("REMOTE", name .. "(" .. fmtPack(a) .. ")")
+		logCat("GLOBAL", name .. "(" .. fmtPack(a) .. ")", 0.12)
 		return orig(unpackPack(a))
 	end
 
@@ -988,7 +1198,7 @@ local function listenEvent(e)
 	local ok, c = pcall(function()
 		return e.OnClientEvent:Connect(function(...)
 			local a = pack(...)
-			logCat("REMOTE", "S>C " .. pathOf(e) .. ":OnClientEvent(" .. fmtPack(a) .. ")",
+			logCat("EVENT", remoteName(e) .. ":OnClientEvent(" .. fmtPack(a) .. ")",
 				remoteDedupe(e))
 		end)
 	end)
@@ -1022,7 +1232,7 @@ local function attachAttr(inst, attr)
 	local c = inst:GetAttributeChangedSignal(attr):Connect(function()
 		local ok, v = pcall(function() return inst:GetAttribute(attr) end)
 		logCat("WORLD", "ATTR " .. pathOf(inst) .. "[" .. tostring(attr) .. "] = "
-			.. fmtVal(ok and v or "<error>", 0, nil, 2, 14))
+			.. fmtVal(ok and v or "<error>", 0, nil, 2, 8))
 	end)
 
 	addWatchedAttrConn(inst, attr, c)
@@ -1050,11 +1260,9 @@ local function watchObject(inst)
 	if inst:IsA("BasePart") then
 		addProp(props, "CFrame")
 		addProp(props, "Position")
-		addProp(props, "Orientation")
 		addProp(props, "Anchored")
 		addProp(props, "CanCollide")
 		addProp(props, "Transparency")
-		addProp(props, "Material")
 	end
 
 	if inst:IsA("Model") then addProp(props, "PrimaryPart") end
@@ -1063,14 +1271,10 @@ local function watchObject(inst)
 		addProp(props, "Visible")
 		addProp(props, "Position")
 		addProp(props, "Size")
-		addProp(props, "BackgroundColor3")
-		addProp(props, "BackgroundTransparency")
 	end
 
 	if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
 		addProp(props, "Text")
-		addProp(props, "TextColor3")
-		addProp(props, "TextTransparency")
 	end
 
 	if inst.ClassName:find("Value$") then addProp(props, "Value") end
@@ -1082,7 +1286,7 @@ local function watchObject(inst)
 				return inst:GetPropertyChangedSignal(p):Connect(function()
 					local okGet, v = pcall(function() return inst[p] end)
 					logCat("WORLD", "PROP " .. pathOf(inst) .. "." .. p .. " = "
-						.. fmtVal(okGet and v or "<error>", 0, nil, 2, 14))
+						.. fmtVal(okGet and v or "<error>", 0, nil, 2, 8))
 				end)
 			end)
 
@@ -1099,8 +1303,8 @@ end
 local KEY_WORDS = {
 	"part", "engine", "car", "job", "machine", "loose", "debris", "delivery",
 	"repair", "rust", "wear", "charge", "battery", "inventory", "customer",
-	"store", "panel", "chassis", "block", "wiring", "manifold", "cover",
-	"radiator", "transmission", "ecu", "intercooler", "prompt", "remote",
+	"store", "block", "wiring", "manifold", "cover", "radiator",
+	"transmission", "ecu", "intercooler", "prompt",
 }
 
 local function isInteresting(inst)
@@ -1136,18 +1340,18 @@ for _, root in ipairs(roots) do
 			if isSelf(inst) then return end
 			listenEvent(inst)
 
-			if cfg.WORLD_ALL or isInteresting(inst) then
+			if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
 				logCat("WORLD", "+ " .. pathOf(inst) .. " [" .. inst.ClassName .. "]")
 			end
 
-			if cfg.WORLD_ALL or isInteresting(inst) then
+			if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
 				watchObject(inst)
 			end
 		end)
 
 		local removingConn = root.DescendantRemoving:Connect(function(inst)
 			if isSelf(inst) then return end
-			if cfg.WORLD_ALL or isInteresting(inst) then
+			if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
 				logCat("WORLD", "- " .. pathOf(inst) .. " [" .. inst.ClassName .. "]")
 			end
 		end)
@@ -1157,7 +1361,7 @@ for _, root in ipairs(roots) do
 
 		for _, d in ipairs(root:GetDescendants()) do
 			listenEvent(d)
-			if isInteresting(d) then watchObject(d) end
+			if cfg.WORLD and isInteresting(d) then watchObject(d) end
 		end
 	end
 end
@@ -1184,21 +1388,6 @@ local function dataSnapshot()
 	local out = {}
 
 	out[#out + 1] = "completed=" .. tostring(field(cj, "CompletedCount", "?"))
-	out[#out + 1] = "nextOffer=" .. tostring(field(cj, "NextOfferAt", "?"))
-
-	local offers = arrItems(field(cj, "Offers", nil), 24)
-	out[#out + 1] = "offers=" .. #offers
-
-	for i, o in ipairs(offers) do
-		if i <= 4 then
-			local v = field(o, "Vehicle", nil)
-			out[#out + 1] = ("offer%d=%s/%s/$%s"):format(
-				i,
-				tostring(field(o, "Id", "?")):sub(1, 8),
-				tostring(type(v) == "table" and (field(v, "Id", nil) or field(v, "DisplayName", nil)) or "?"),
-				tostring(field(o, "Payment", "?")))
-		end
-	end
 
 	local active = arrItems(field(cj, "ActiveJobs", nil), 8)
 	out[#out + 1] = "active=" .. #active
@@ -1247,9 +1436,9 @@ local function dataDiff()
 	lastDataSet = now
 
 	if #changes == 0 then return end
-	if #changes > 12 then
-		for i = 1, 12 do emit("DATA", changes[i]) end
-		emit("DATA", "+ " .. (#changes - 12) .. " more data change(s)")
+	if #changes > 10 then
+		for i = 1, 10 do emit("DATA", changes[i]) end
+		emit("DATA", "+ " .. (#changes - 10) .. " more data change(s)")
 	else
 		for _, line in ipairs(changes) do emit("DATA", line) end
 	end
@@ -1260,24 +1449,24 @@ end
 task.spawn(function()
 	while not gui.Parent do task.wait() end
 
-	emit("DATA", "quiet trace ready · hooks=" .. tostring(S.hooksInstalled))
-	emit("DATA", "WORLD off · calls merged with returns · data diff only")
+	emit("DATA", "quiet copy trace ready")
+	emit("DATA", "default logs: REMOTE + MODULE only")
 	emit("DATA", "run the downloaded script now")
 
 	while gui.Parent do
 		if S.enabled and not S.paused then pcall(refreshViews) end
 
-		local counts = { REMOTE = 0, WORLD = 0, MODULE = 0, DATA = 0 }
+		local counts = { REMOTE = 0, EVENT = 0, BIND = 0, GLOBAL = 0, WORLD = 0, MODULE = 0, DATA = 0 }
 		for _, e in ipairs(logs) do
 			if counts[e.cat] then counts[e.cat] = counts[e.cat] + 1 end
 		end
 
 		if S.paused then
-			setStatus(("PAUSED · R%d M%d D%d"):format(
-				counts.REMOTE, counts.MODULE, counts.DATA), C.warn)
+			setStatus(("PAUSED · R%d M%d"):format(counts.REMOTE, counts.MODULE), C.warn)
 		else
-			setStatus(("REC · R%d M%d D%d W%d"):format(
-				counts.REMOTE, counts.MODULE, counts.DATA, counts.WORLD), C.ok)
+			setStatus(("REC · R%d M%d E%d B%d G%d W%d D%d"):format(
+				counts.REMOTE, counts.MODULE, counts.EVENT, counts.BIND,
+				counts.GLOBAL, counts.WORLD, counts.DATA), C.ok)
 		end
 
 		task.wait(0.2)
@@ -1288,7 +1477,7 @@ task.spawn(function()
 	while not gui.Parent do task.wait() end
 
 	while gui.Parent and S.enabled do
-		if not S.paused then pcall(dataDiff) end
+		if cfg.DATA and not S.paused then pcall(dataDiff) end
 		task.wait(1)
 	end
 end)
