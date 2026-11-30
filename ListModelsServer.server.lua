@@ -1,5 +1,5 @@
--- Remote Job Bot r3 · compact UI + captured remote flow
-print("[JobBot] r3 loading")
+-- Remote Job Bot r4 · captured remote flow, no client docking
+print("[JobBot] r4 loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -14,17 +14,19 @@ local gui = Instance.new("ScreenGui")
 gui.Name = "RemoteJobGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
+gui.DisplayOrder = 50
 
 local boot = Instance.new("TextLabel")
 boot.Position = UDim2.fromOffset(10, 10)
-boot.Size = UDim2.fromOffset(500, 40)
+boot.Size = UDim2.fromOffset(520, 48)
 boot.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
 boot.BorderSizePixel = 0
 boot.Font = Enum.Font.Code
 boot.TextSize = 11
 boot.TextWrapped = true
 boot.TextXAlignment = Enum.TextXAlignment.Left
-boot.TextColor3 = Color3.fromRGB(255, 130, 130)
+boot.TextYAlignment = Enum.TextYAlignment.Top
+boot.TextColor3 = Color3.fromRGB(255, 120, 120)
 boot.Text = "BOOT..."
 boot.ZIndex = 100
 boot.Parent = gui
@@ -33,6 +35,8 @@ local bootOk, bootErr = pcall(function()
 
 local old = playerGui:FindFirstChild("RemoteJobGui")
 if old and old ~= gui then old:Destroy() end
+
+-- ================= services / remotes =================
 
 local function safeRequire(inst)
 	if not inst then return nil end
@@ -70,11 +74,13 @@ local ClientData = safeRequire(Modules and Modules:FindFirstChild("ClientData"))
 local CarPartCmds = safeRequire(Modules and Modules:FindFirstChild("CarPartCmds"))
 local CarAssembly = safeRequire(Shared and Shared:FindFirstChild("CarAssembly"))
 local PartCondition = safeRequire(Shared and Shared:FindFirstChild("PartCondition"))
-local ShopMachines = safeRequire(Shared and Shared:FindFirstChild("ShopMachines"))
+
+-- ================= state =================
 
 local S = { auto = true, busy = false, action = "start" }
 local logs, taskLines = {}, {}
-local LOG_MAX = 250
+local LOG_MAX = 300
+local tracked = {}
 _G.__RemoteJobState = S
 
 local function log(msg)
@@ -120,10 +126,19 @@ local function isBase(inst)
 	return ok and r
 end
 
+local function alive(inst)
+	if not inst then return false end
+	local ok, p = pcall(function() return inst.Parent end)
+	return ok and p ~= nil
+end
+
+-- ================= client data =================
+
 local cache = { at = 0, d = nil }
-local function data()
+
+local function data(force)
 	local now = os.clock()
-	if cache.d and now - cache.at < 0.4 then return cache.d end
+	if not force and cache.d and now - cache.at < 0.4 then return cache.d end
 	local d = nil
 	if ClientData and type(ClientData.Get) == "function" then
 		local ok, r = pcall(function() return ClientData.Get(true) end)
@@ -156,6 +171,16 @@ local function activeJob()
 	return nil
 end
 
+local function findActive(id)
+	local d = data(true)
+	if not d then return nil end
+	local cj = field(d, "CustomerJobs", nil)
+	for _, j in ipairs(array(field(cj, "ActiveJobs", nil), 8)) do
+		if tostring(field(j, "Id", "")) == tostring(id) then return j end
+	end
+	return nil
+end
+
 local function firstOffer()
 	local d = data()
 	if not d then return nil end
@@ -170,39 +195,7 @@ local function vehicleId(job)
 	return catOf(field(job, "Vehicle", nil))
 end
 
-local function engineId(job)
-	local v = field(job, "Vehicle", nil)
-	local md = field(v, "Metadata", nil)
-	local lo = field(md, "Loadout", nil)
-	local e = field(lo, "EngineId", nil) or field(md, "EngineId", nil)
-	if type(e) == "string" and e ~= "" then return e end
-
-	if CarPartCmds and type(CarPartCmds.GetEngineId) == "function" then
-		local probe = {}
-		local ok, r = pcall(function() return CarPartCmds.GetEngineId(probe) end)
-		if ok and type(r) == "string" and r ~= "" then return r end
-		for _, k in ipairs({ "EngineId", "Engine", "EngineDirId", "Id", "Name" }) do
-			local ok2, x = pcall(function() return probe[k] end)
-			if ok2 and type(x) == "string" and x ~= "" then return x end
-		end
-	end
-	return nil
-end
-
-local function findCar(job)
-	local id = vehicleId(job)
-	local root = WS:FindFirstChild("__PLAYERCARS")
-	if root and id then
-		local c = root:FindFirstChild(id)
-		if c then return c end
-	end
-	local jid = field(job, "Id", nil)
-	for _, m in ipairs(CS:GetTagged("CustomerJobCar")) do
-		local ok, a = pcall(function() return m:GetAttribute("CustomerJobId") end)
-		if ok and a == jid then return m end
-	end
-	return nil
-end
+-- ================= car / part discovery =================
 
 local KNOWN = {
 	Battery = true, Block = true, EngineBlock = true, Radiator = true,
@@ -223,6 +216,21 @@ local function canon(c)
 	return t
 end
 
+local function findCar(job)
+	local id = vehicleId(job)
+	local root = WS:FindFirstChild("__PLAYERCARS")
+	if root and id then
+		local c = root:FindFirstChild(id)
+		if c then return c end
+	end
+	local jid = field(job, "Id", nil)
+	for _, m in ipairs(CS:GetTagged("CustomerJobCar")) do
+		local ok, a = pcall(function() return m:GetAttribute("CustomerJobId") end)
+		if ok and a == jid then return m end
+	end
+	return nil
+end
+
 local function topPart(root, inst, cat)
 	local top = inst
 	local p = inst.Parent
@@ -234,40 +242,36 @@ local function topPart(root, inst, cat)
 	return top
 end
 
-local function installedParts(car)
-	local out, seen = {}, {}
-	if not car then return out end
-	for _, d in ipairs(car:GetDescendants()) do
+local function collect(root, out, seen)
+	if not root then return end
+	for _, d in ipairs(root:GetDescendants()) do
 		local cat = canon(attr(d, "EngineCategory"))
 		if cat and KNOWN[cat] and (isModel(d) or isBase(d)) then
-			local top = topPart(car, d, cat)
+			local top = topPart(root, d, cat)
 			if not seen[top] then
 				seen[top] = true
 				out[#out + 1] = { inst = top, cat = cat }
 			end
 		end
 	end
+end
+
+local function installedParts(car)
+	local out, seen = {}, {}
+	collect(car, out, seen)
 	return out
 end
 
-local function looseParts()
+local looseCache = { at = 0, list = {} }
+
+local function looseList(force)
+	local now = os.clock()
+	if not force and now - looseCache.at < 0.5 then return looseCache.list end
+
 	local out, seen = {}, {}
 	local debris = WS:FindFirstChild("__DEBRIS")
-	local loose = debris and debris:FindFirstChild("LooseParts")
-	if loose then
-		for _, root in ipairs(loose:GetChildren()) do
-			for _, d in ipairs(root:GetDescendants()) do
-				local cat = canon(attr(d, "EngineCategory"))
-				if cat and KNOWN[cat] and (isModel(d) or isBase(d)) then
-					local top = topPart(root, d, cat)
-					if not seen[top] then
-						seen[top] = true
-						out[#out + 1] = { inst = top, cat = cat }
-					end
-				end
-			end
-		end
-	end
+	collect(debris, out, seen)
+
 	for _, d in ipairs(CS:GetTagged("DetachedEnginePart")) do
 		local cat = canon(attr(d, "EngineCategory"))
 		if cat and KNOWN[cat] and not seen[d] then
@@ -275,7 +279,28 @@ local function looseParts()
 			out[#out + 1] = { inst = d, cat = cat }
 		end
 	end
+
+	for cat, inst in pairs(tracked) do
+		if alive(inst) then
+			if not seen[inst] then
+				seen[inst] = true
+				out[#out + 1] = { inst = inst, cat = cat }
+			end
+		else
+			tracked[cat] = nil
+		end
+	end
+
+	looseCache.at, looseCache.list = now, out
 	return out
+end
+
+local function inLoose(inst)
+	local debris = WS:FindFirstChild("__DEBRIS")
+	local loose = debris and debris:FindFirstChild("LooseParts")
+	if not loose then return true end
+	local ok, r = pcall(function() return inst:IsDescendantOf(loose) end)
+	return ok and r
 end
 
 local function damage(inst)
@@ -290,37 +315,56 @@ local function scrapped(cat, dmg)
 	if cat == "Battery" then return false end
 	if PartCondition and type(PartCondition.IsScrapped) == "function" then
 		local ok, r = pcall(function() return PartCondition.IsScrapped(cat, dmg) end)
-		if ok then return r end
+		if ok and type(r) == "boolean" then return r end
 	end
 	return dmg < 15
 end
 
-local function deficit(inst, cat, factor)
+local function deficit(inst, sector)
 	local d, r = damage(inst), rust(inst)
-	if factor == "Rust" then return r end
-	if factor == "Wear" then return math.max(0, 100 - d - r) end
-	if factor == "Charge" then
-		if cat == "Battery" and d < 100 then return 100 - d end
-		return 0
-	end
+	if sector == "Rust" then return r end
+	if sector == "Wear" then return math.max(0, 100 - d - r) end
+	if sector == "Charge" then return math.max(0, 100 - d) end
 	return 0
 end
 
+local function repairable(inst, cat)
+	if PartCondition and type(PartCondition.RepairableDeficit) == "function" then
+		local ok, a, b = pcall(function() return PartCondition.RepairableDeficit(cat, inst) end)
+		if ok then
+			if type(a) == "number" then return a end
+			if type(b) == "number" then return b end
+		end
+		local ok2, c = pcall(function() return PartCondition.RepairableDeficit(inst) end)
+		if ok2 and type(c) == "number" then return c end
+	end
+	return math.max(0, 100 - damage(inst)) + math.max(0, rust(inst))
+end
+
+local function cleanEnough(e)
+	if e.cat == "Battery" then return damage(e.inst) >= 100 end
+	if scrapped(e.cat, damage(e.inst)) then return true end
+	return repairable(e.inst, e.cat) <= 0
+end
+
+-- ================= teardown =================
+
 local DETACH_ORDER = {
-	"Battery", "Wiring", "IntakeManifold", "ExhaustManifold",
-	"ValveCover", "Intercooler", "Radiator", "Transmission", "Block",
+	"Battery", "Wiring", "ECU", "IntakeManifold", "ExhaustManifold",
+	"Intercooler", "ValveCover", "Radiator", "Transmission", "Block",
 }
 
 local function detachOne(car, e)
 	local part = e.inst
-	local remote = e.cat == "Battery" and R.DetachChassis or R.DetachEngine
+	local remote = (e.cat == "Battery") and R.DetachChassis or R.DetachEngine
 	if not remote then return false end
 
-	for _ = 1, 12 do
+	for _ = 1, 8 do
 		pcall(function() remote:InvokeServer(part) end)
-		task.wait(0.12)
+		task.wait(0.08)
 		local ok, inside = pcall(function() return part:IsDescendantOf(car) end)
 		if ok and not inside then
+			tracked[e.cat] = part
 			log("detach " .. e.cat)
 			return true
 		end
@@ -329,7 +373,7 @@ local function detachOne(car, e)
 end
 
 local function teardown(car)
-	for _ = 1, 6 do
+	for _ = 1, 8 do
 		local parts = installedParts(car)
 		if #parts == 0 then break end
 		local did = false
@@ -340,91 +384,111 @@ local function teardown(car)
 		end
 		if not did then break end
 	end
-	log("teardown done")
+	local left = #installedParts(car)
+	log("teardown done · left " .. tostring(left))
 end
 
-local function machine(factor)
-	local name = nil
-	if ShopMachines and type(ShopMachines.FindByFactor) == "function" then
-		local ok, n = pcall(function() return ShopMachines.FindByFactor(factor) end)
-		if ok and type(n) == "string" then name = n end
-	end
-	if not name then
-		name = ({ Wear = "PartPolisher", Rust = "UltrasonicCleaner", Charge = "BatteryCharger" })[factor]
-	end
+-- ================= repair =================
 
-	local debris = WS:FindFirstChild("__DEBRIS")
-	local interiors = debris and debris:FindFirstChild("PlayerShopInteriors")
-	if not interiors then return nil end
+local function fireRepair(e, sector)
+	if not R.Repair then return false end
+	local ok = pcall(function() R.Repair:FireServer(e.inst, sector, nil) end)
+	return ok
+end
 
-	for _, shop in ipairs(interiors:GetChildren()) do
-		local mf = shop:FindFirstChild("_MACHINES")
-		if mf then
-			for _, m in ipairs(mf:GetChildren()) do
-				local ok, n = pcall(function() return m.Name end)
-				if ok and n == name then return m end
-			end
+local function waitClean(timeout)
+	local t0 = os.clock()
+	repeat
+		local pending = 0
+		for _, e in ipairs(looseList(true)) do
+			if not cleanEnough(e) then pending = pending + 1 end
 		end
-	end
-	return nil
+		if pending == 0 then return true end
+		task.wait(0.5)
+	until os.clock() - t0 > timeout
+	return false
 end
 
-local function dock(inst, m)
-	if not m then return nil end
-	local piv = nil
-	if ShopMachines and type(ShopMachines.DockPivot) == "function" then
-		local ok, p = pcall(function() return ShopMachines.DockPivot(m, inst) end)
-		if ok then piv = p end
-	end
-	if not piv and ShopMachines and type(ShopMachines.GetMount) == "function" then
-		local ok, p = pcall(function() return ShopMachines.GetMount(m) end)
-		if ok then piv = p end
-	end
-	if piv then
-		pcall(function() inst:PivotTo(piv) end)
-		pcall(function() inst:SetAttribute("Repairing", true) end)
-	end
-	return piv
-end
-
-local function undock(inst)
-	pcall(function() inst:SetAttribute("Repairing", false) end)
-end
-
-local function repairBatch(factor, waitAfter)
-	if not R.Repair then return end
-	local m = machine(factor)
+local function repairAll()
+	-- pass 1: wear
 	local n = 0
-	for _, e in ipairs(looseParts()) do
-		if factor == "Charge" and e.cat ~= "Battery" then continue end
-		if not scrapped(e.cat, damage(e.inst)) and deficit(e.inst, e.cat, factor) > 0 then
-			dock(e.inst, m)
-			pcall(function() R.Repair:FireServer(e.inst, factor, nil) end)
-			undock(e.inst)
-			log("repair " .. e.cat .. " " .. factor)
-			n = n + 1
+	for _, e in ipairs(looseList(true)) do
+		if e.cat ~= "Battery" and not scrapped(e.cat, damage(e.inst))
+			and deficit(e.inst, "Wear") > 0 then
+			if fireRepair(e, "Wear") then n = n + 1 end
 		end
 	end
-	log("repair pass " .. factor .. " " .. n)
-	if waitAfter then task.wait(8) end
+	log("wear pass " .. n)
+	if n > 0 then task.wait(8) end
+
+	-- pass 2: rust
+	local m = 0
+	for _, e in ipairs(looseList(true)) do
+		if e.cat ~= "Battery" and not scrapped(e.cat, damage(e.inst))
+			and deficit(e.inst, "Rust") > 0 then
+			if fireRepair(e, "Rust") then m = m + 1 end
+		end
+	end
+	log("rust pass " .. m)
+
+	local okClean = waitClean(14)
+	log("clean " .. tostring(okClean))
+
+	-- pass 3: battery charge only
+	local c = 0
+	for _, e in ipairs(looseList(true)) do
+		if e.cat == "Battery" and damage(e.inst) < 100 then
+			if fireRepair(e, "Charge") then c = c + 1 end
+		end
+	end
+	log("charge pass " .. c)
+	if c > 0 then
+		local t0 = os.clock()
+		repeat
+			task.wait(0.5)
+		until damage((looseList(true)[1] or { inst = nil }).inst or game) >= 100
+			or os.clock() - t0 > 10
+	end
 end
+
+-- ================= install =================
 
 local INSTALL_ORDER = {
 	"Block", "Transmission", "Radiator", "Battery", "ValveCover",
-	"IntakeManifold", "ExhaustManifold", "Intercooler", "Wiring",
+	"IntakeManifold", "ExhaustManifold", "Intercooler", "ECU", "Wiring",
 }
 
-local function findLoose(cat)
-	for _, e in ipairs(looseParts()) do
-		if e.cat == cat and not scrapped(cat, damage(e.inst)) then return e.inst end
-	end
-	return nil
+local function installedCats(car)
+	local set = {}
+	for _, e in ipairs(installedParts(car)) do set[e.cat] = true end
+	return set
+end
+
+local function waitLoose(inst, timeout)
+	local t0 = os.clock()
+	repeat
+		if inLoose(inst) then return true end
+		task.wait(0.3)
+	until os.clock() - t0 > timeout
+	return inLoose(inst)
+end
+
+local function installOne(car, e)
+	local remote = (e.cat == "Battery") and R.InstallChassis or R.InstallEngine
+	if not remote then return false end
+	local ok, res = pcall(function() return remote:InvokeServer(car, e.inst, nil) end)
+	if not ok then return false end
+	task.wait(0.12)
+	local inside = false
+	pcall(function() inside = e.inst:IsDescendantOf(car) end)
+	if inside then return true end
+	return res == true
 end
 
 local function withdrawFor(cat)
-	local d = data()
+	local d = data(true)
 	local inv = field(d, "Inventory", nil)
-	for _, item in ipairs(array(inv, 200)) do
+	for _, item in ipairs(array(inv, 250)) do
 		local md = field(item, "Metadata", nil)
 		local raw = field(md, "EngineCategory", nil)
 			or field(item, "EngineCategory", nil)
@@ -435,24 +499,8 @@ local function withdrawFor(cat)
 				or field(md, "Id", nil)
 			if uuid then
 				pcall(function() if R.Withdraw then R.Withdraw:InvokeServer(uuid) end end)
-				cache.at = 0
-				task.wait(0.5)
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function installInto(car, part, cat)
-	local remote = cat == "Battery" and R.InstallChassis or R.InstallEngine
-	if not remote or not part then return false end
-	for _ = 1, 4 do
-		pcall(function() remote:InvokeServer(car, part, nil) end)
-		task.wait(0.15)
-		for _, e in ipairs(installedParts(car)) do
-			if e.cat == cat then
-				log("install " .. cat)
+				task.wait(0.6)
+				looseList(true)
 				return true
 			end
 		end
@@ -461,38 +509,139 @@ local function installInto(car, part, cat)
 end
 
 local function installAll(car)
-	for _, cat in ipairs(INSTALL_ORDER) do
-		local part = findLoose(cat)
-		if not part then
-			withdrawFor(cat)
-			part = findLoose(cat)
+	local order = {}
+	local extra = {}
+	local seenOrder = {}
+	for _, c in ipairs(INSTALL_ORDER) do
+		order[#order + 1] = c
+		seenOrder[c] = true
+	end
+	for _, e in ipairs(looseList(true)) do
+		if not seenOrder[e.cat] then
+			seenOrder[e.cat] = true
+			extra[#extra + 1] = e.cat
 		end
-		if part then installInto(car, part, cat) end
+	end
+	for _, c in ipairs(extra) do
+		table.insert(order, math.max(1, #order), c)
+	end
+
+	local triedWithdraw = {}
+	local failed = {}
+
+	for pass = 1, 10 do
+		local set = installedCats(car)
+		local progress = false
+
+		for _, cat in ipairs(order) do
+			if not set[cat] then
+				local found = nil
+				local hadAny = false
+				for _, e in ipairs(looseList(true)) do
+					if e.cat == cat then
+						hadAny = true
+						if not scrapped(cat, damage(e.inst)) and cleanEnough(e) then
+							found = e
+							break
+						end
+					end
+				end
+
+				if found then
+					waitLoose(found.inst, 3)
+					if installOne(car, found) then
+						tracked[cat] = nil
+						failed[cat] = nil
+						progress = true
+						log("install " .. cat)
+					else
+						failed[cat] = true
+					end
+				elseif not hadAny and not triedWithdraw[cat] then
+					triedWithdraw[cat] = true
+					withdrawFor(cat)
+				end
+			end
+		end
+
+		if not progress then break end
+		task.wait(0.2)
+	end
+
+	local set = installedCats(car)
+	for _, cat in ipairs(order) do
+		if not set[cat] and failed[cat] then
+			log("install blocked " .. cat)
+		end
 	end
 end
 
-local function readyToComplete(job)
-	if not CarAssembly or type(CarAssembly.GetMissing) ~= "function" then return true end
-	local id = vehicleId(job)
-	local ok, m = pcall(function() return CarAssembly.GetMissing(id, {}) end)
-	if not ok then return true end
-	if type(m) ~= "table" then return true end
-	local n = 0
-	for _ in pairs(m) do n = n + 1 end
-	return n == 0
+-- ================= completion =================
+
+local function tasksDone(job)
+	local ts = array(field(job, "Tasks", nil), 64)
+	if #ts == 0 then return nil end
+	local any = false
+	local all = true
+	for _, t in ipairs(ts) do
+		local f = field(t, "IsComplete", nil)
+		if f == nil then f = field(t, "Complete", nil) end
+		if f ~= nil then
+			any = true
+			if f ~= true then all = false end
+		end
+	end
+	if not any then return nil end
+	return all
 end
+
+local function missingEmpty(job)
+	if not CarAssembly or type(CarAssembly.GetMissing) ~= "function" then return nil end
+	local car = findCar(job)
+	local ids = {}
+	local a = vehicleId(job)
+	if a then ids[#ids + 1] = a end
+	local v = field(job, "Vehicle", nil)
+	local b = field(v, "Id", nil)
+	if type(b) == "string" and b ~= "" then ids[#ids + 1] = b end
+	if car then ids[#ids + 1] = car.Name end
+
+	for _, x in ipairs(ids) do
+		local ok, m = pcall(function() return CarAssembly.GetMissing(x, {}) end)
+		if ok and type(m) == "table" then
+			local n = 0
+			for _ in pairs(m) do n = n + 1 end
+			return n == 0
+		end
+	end
+	return nil
+end
+
+local function shouldComplete(job, id)
+	local j = findActive(id)
+	if j then
+		local d = tasksDone(j)
+		if d ~= nil then return d end
+	end
+	local m = missingEmpty(job)
+	if m ~= nil then return m end
+	return true
+end
+
+-- ================= job process =================
 
 local function process(job)
 	local id = tostring(field(job, "Id", "?"))
+	tracked = {}
 	taskLines = {}
+
 	for _, t in ipairs(array(field(job, "Tasks", nil), 32)) do
 		taskLines[#taskLines + 1] = tostring(field(t, "Type", "?"))
 			.. ":" .. tostring(catOf(field(t, "Target", nil)))
 			.. ":" .. tostring(field(t, "IsComplete", false))
 	end
 
-	log("job " .. id:sub(1, 8) .. " " .. tostring(vehicleId(job))
-		.. " engine " .. tostring(engineId(job)))
+	log("job " .. id:sub(1, 8) .. " " .. tostring(vehicleId(job)))
 
 	local car = findCar(job)
 	if not car then
@@ -501,48 +650,94 @@ local function process(job)
 	end
 
 	teardown(car)
-	repairBatch("Wear", true)
-	repairBatch("Rust", false)
-	repairBatch("Charge", false)
+	repairAll()
 	installAll(car)
-	task.wait(0.5)
 
-	if readyToComplete(job) then
+	local done = false
+	local t0 = os.clock()
+	while os.clock() - t0 < 8 do
+		local j = findActive(id)
+		local d = j and tasksDone(j)
+		if d == true then
+			done = true
+			break
+		end
+		task.wait(0.5)
+	end
+
+	if not done then done = shouldComplete(job, id) end
+
+	if done then
 		local ok, a = pcall(function() return R.Complete:InvokeServer(id) end)
 		log("complete " .. tostring(a))
 	else
-		log("complete held")
+		local j = findActive(id) or job
+		local rem = {}
+		for _, t in ipairs(array(field(j, "Tasks", nil), 64)) do
+			local f = field(t, "IsComplete", field(t, "Complete", nil))
+			if f ~= true then
+				rem[#rem + 1] = tostring(field(t, "Type", "?"))
+					.. ":" .. tostring(catOf(field(t, "Target", nil)))
+			end
+		end
+		log("held · " .. (#rem > 0 and table.concat(rem, ", ") or "unknown"))
 	end
 end
 
+-- ================= loop =================
+
 local lastJob = nil
+local working = false
+local accepting = false
+local lastOffer, lastOfferAt = nil, 0
+
+local function tryAccept()
+	if accepting then return end
+	local off = firstOffer()
+	if not off then
+		S.action = "waiting"
+		return
+	end
+	local oid = field(off, "Id", nil)
+	if not oid then return end
+	local key = tostring(oid)
+	local now = os.clock()
+	if key == lastOffer and now - lastOfferAt < 4 then return end
+	lastOffer, lastOfferAt = key, now
+
+	accepting = true
+	S.action = "accepting"
+	task.spawn(function()
+		local ok, a = pcall(function() return R.Accept:InvokeServer(oid) end)
+		log("accept " .. key:sub(1, 8) .. " " .. tostring(a))
+		task.wait(1)
+		accepting = false
+	end)
+end
+
 local function tick()
+	if working then return end
+
 	local job = activeJob()
 	if job then
 		local id = tostring(field(job, "Id", "?"))
 		if id ~= lastJob then
 			lastJob = id
+			working = true
 			S.busy = true
 			S.action = "working"
-			pcall(process, job)
-			S.busy = false
-			task.wait(1)
+			task.spawn(function()
+				local ok, err = pcall(process, job)
+				if not ok then log("job error: " .. tostring(err)) end
+				working = false
+				S.busy = false
+				S.action = "idle"
+				task.wait(1)
+			end)
 		end
-		S.action = S.busy and "working" or "idle"
 	else
 		lastJob = nil
-		local off = firstOffer()
-		if off then
-			local oid = field(off, "Id", nil)
-			if oid then
-				local ok, a = pcall(function() return R.Accept:InvokeServer(oid) end)
-				log("accept " .. tostring(oid):sub(1, 8) .. " " .. tostring(a))
-				task.wait(1)
-			end
-			S.action = "accepting"
-		else
-			S.action = "waiting"
-		end
+		tryAccept()
 	end
 end
 
@@ -826,8 +1021,8 @@ local function refreshLog()
 	if logBox.Text ~= text then logBox.Text = text end
 end
 
-log("r3 ready · captured remote flow")
-log("Wear -> wait 8s -> Rust -> Charge")
+log("r4 ready · captured remote flow")
+log("scan __DEBRIS · wait clean · multi-pass install")
 
 task.spawn(function()
 	while not gui.Parent do task.wait() end
@@ -848,10 +1043,14 @@ task.spawn(function()
 			else
 				lines[1] = "no car"
 			end
-			for _, e in ipairs(looseParts()) do
+			for _, e in ipairs(looseList()) do
 				lines[#lines + 1] = "loose " .. e.cat
+					.. " dmg=" .. tostring(damage(e.inst))
+					.. " rust=" .. tostring(rust(e.inst))
 			end
 			bayInfo.Text = table.concat(lines, "\n")
+		else
+			bayInfo.Text = "no active job"
 		end
 
 		local ok, err = pcall(tick)
