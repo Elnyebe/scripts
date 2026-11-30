@@ -58,7 +58,7 @@ windowStroke.Parent = window
 
 -- Title
 local title = Instance.new("TextLabel")
-title.Text = "Model Scanner"
+title.Text = "Model Scanner V0.1"
 title.Position = UDim2.fromOffset(18, 14)
 title.Size = UDim2.new(0, 240, 0, 28)
 title.BackgroundTransparency = 1
