@@ -1,36 +1,60 @@
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+-- LocalScript
+-- Location: StarterPlayer > StarterPlayerScripts
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
 
-local allowedUserIds = {
-	-- Add your Roblox UserId here if this is a group-owned experience.
-}
+-- Root GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "HelloGui"
+gui.ResetOnSpawn = false
 
-local remote = ReplicatedStorage:FindFirstChild("ModelListRequest")
-if remote and not remote:IsA("RemoteFunction") then
-	error("ReplicatedStorage.ModelListRequest exists but is not a RemoteFunction")
-end
+-- Window
+local window = Instance.new("Frame")
+window.Name = "Window"
+window.AnchorPoint = Vector2.new(0.5, 0.5)
+window.Position = UDim2.fromScale(0.5, 0.5)
+window.Size = UDim2.fromOffset(320, 180)
+window.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+window.BorderSizePixel = 0
+window.Parent = gui
 
-if not remote then
-	remote = Instance.new("RemoteFunction")
-	remote.Name = "ModelListRequest"
-	remote.Parent = ReplicatedStorage
-end
+local windowCorner = Instance.new("UICorner")
+windowCorner.CornerRadius = UDim.new(0, 12)
+windowCorner.Parent = window
 
-remote.OnServerInvoke = function(player)
-	local isUserCreator = game.CreatorType == Enum.CreatorType.User
-		and player.UserId == game.CreatorId
-	local isAllowedUser = table.find(allowedUserIds, player.UserId) ~= nil
+-- "Hello" text
+local helloLabel = Instance.new("TextLabel")
+helloLabel.Text = "Hello"
+helloLabel.Size = UDim2.new(1, 0, 0.55, 0)
+helloLabel.Position = UDim2.fromScale(0, 0.1)
+helloLabel.BackgroundTransparency = 1
+helloLabel.Font = Enum.Font.GothamBold
+helloLabel.TextSize = 34
+helloLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+helloLabel.Parent = window
 
-	if not isUserCreator and not isAllowedUser then
-		return nil, "Not authorized to view this list."
-	end
+-- Close button
+local closeButton = Instance.new("TextButton")
+closeButton.Name = "CloseButton"
+closeButton.Text = "Close"
+closeButton.AnchorPoint = Vector2.new(0.5, 0.5)
+closeButton.Position = UDim2.fromScale(0.5, 0.8)
+closeButton.Size = UDim2.new(0.5, 0, 0.22, 0)
+closeButton.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeButton.Font = Enum.Font.GothamBold
+closeButton.TextSize = 20
+closeButton.Parent = window
 
-	local modelPaths = {}
-	for _, instance in ipairs(workspace:GetDescendants()) do
-		if instance:IsA("Model") then
-			table.insert(modelPaths, instance:GetFullName())
-		end
-	end
+local buttonCorner = Instance.new("UICorner")
+buttonCorner.CornerRadius = UDim.new(0, 8)
+buttonCorner.Parent = closeButton
 
-	table.sort(modelPaths)
-	return modelPaths
-end
+-- Close: remove the GUI, then stop this script
+closeButton.MouseButton1Click:Connect(function()
+	gui:Destroy()
+	script.Disabled = true
+end)
+
+gui.Parent = playerGui
