@@ -1,5 +1,5 @@
--- Recon Spy v8 · listen to downloaded script
-print("[ReconSpy] loading v8")
+-- Safe Recon v9 · no require hook
+print("[SafeRecon] loading v9")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -8,8 +8,8 @@ local UIS = game:GetService("UserInputService")
 local plr = Players.LocalPlayer
 local playerGui = plr:WaitForChild("PlayerGui")
 
-local old = playerGui:FindFirstChild("ReconSpyGui")
-if old then old:Destroy() end
+local oldGui = playerGui:FindFirstChild("SafeReconGui")
+if oldGui then oldGui:Destroy() end
 
 local unpackFn = table.unpack or unpack
 
@@ -23,16 +23,16 @@ end
 
 -- ================= UI =================
 
-local W, H = 700, 470
+local W, H = 680, 460
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "ReconSpyGui"
+gui.Name = "SafeReconGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 
 local win = Instance.new("Frame")
 win.Size = UDim2.fromOffset(W, H)
-win.Position = UDim2.fromOffset(20, 40)
+win.Position = UDim2.fromOffset(18, 38)
 win.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
 win.BorderSizePixel = 0
 win.Active = true
@@ -52,7 +52,7 @@ head.Parent = win
 Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
 
 local title = Instance.new("TextLabel")
-title.Text = "RECON SPY v8"
+title.Text = "SAFE RECON v9"
 title.Position = UDim2.fromOffset(12, 0)
 title.Size = UDim2.fromOffset(130, 34)
 title.BackgroundTransparency = 1
@@ -74,23 +74,23 @@ status.TextTruncate = Enum.TextTruncate.AtEnd
 status.TextColor3 = Color3.fromRGB(150, 150, 164)
 status.Parent = head
 
-local errorLabel = Instance.new("TextLabel")
-errorLabel.Text = ""
-errorLabel.Position = UDim2.fromOffset(10, 40)
-errorLabel.Size = UDim2.fromOffset(W - 20, 28)
-errorLabel.BackgroundColor3 = Color3.fromRGB(60, 25, 25)
-errorLabel.BorderSizePixel = 0
-errorLabel.Font = Enum.Font.Code
-errorLabel.TextSize = 9
-errorLabel.TextWrapped = true
-errorLabel.TextColor3 = Color3.fromRGB(255, 190, 190)
-errorLabel.Visible = false
-errorLabel.Parent = win
-Instance.new("UICorner", errorLabel).CornerRadius = UDim.new(0, 6)
+local errLabel = Instance.new("TextLabel")
+errLabel.Text = ""
+errLabel.Position = UDim2.fromOffset(10, 40)
+errLabel.Size = UDim2.fromOffset(W - 20, 28)
+errLabel.BackgroundColor3 = Color3.fromRGB(60, 25, 25)
+errLabel.BorderSizePixel = 0
+errLabel.Font = Enum.Font.Code
+errLabel.TextSize = 9
+errLabel.TextWrapped = true
+errLabel.TextColor3 = Color3.fromRGB(255, 190, 190)
+errLabel.Visible = false
+errLabel.Parent = win
+Instance.new("UICorner", errLabel).CornerRadius = UDim.new(0, 6)
 
 local function showErr(e)
-	errorLabel.Text = tostring(e):sub(1, 240)
-	errorLabel.Visible = true
+	errLabel.Text = tostring(e):sub(1, 240)
+	errLabel.Visible = true
 end
 
 local function btn(text, parent, x, y, w, h, color)
@@ -189,7 +189,7 @@ end
 
 btn("Copy", win, 10, H - 66, 90, 26, Color3.fromRGB(70, 100, 220)).MouseButton1Click:Connect(function()
 	local ok = clip(currentText())
-	status.Text = ok and "copied " .. filter or "clipboard blocked"
+	status.Text = ok and ("copied " .. filter) or "clipboard blocked"
 	status.TextColor3 = ok and Color3.fromRGB(92, 214, 132) or Color3.fromRGB(226, 74, 74)
 end)
 
@@ -232,17 +232,15 @@ clearBtn.MouseButton1Click:Connect(function()
 	status.TextColor3 = Color3.fromRGB(150, 150, 164)
 end)
 
--- ================= state / restore =================
+-- ================= state =================
 
-local state = _G.__ReconSpyV8 or {}
-_G.__ReconSpyV8 = state
+local state = _G.__SafeReconV9 or {}
+_G.__SafeReconV9 = state
 
 state.conns = state.conns or {}
 state.restores = state.restores or {}
 state.hooks = state.hooks or {}
 state.listened = state.listened or setmetatable({}, { __mode = "k" })
-
-local wrapped = setmetatable({}, { __mode = "k" })
 
 local function restoreAll()
 	for _, c in ipairs(state.conns) do
@@ -269,7 +267,7 @@ killBtn.MouseButton1Click:Connect(function()
 	gui:Destroy()
 end)
 
--- ================= formatting =================
+-- ================= safe formatting =================
 
 local function isInst(o)
 	if typeof then return typeof(o) == "Instance" end
@@ -279,8 +277,6 @@ end
 
 local function path(o)
 	if isInst(o) then
-		local ok, f = pcall(function() return o:GetFullName() end)
-		if ok and f and f ~= "" then return f end
 		local okName, n = pcall(function() return o.Name end)
 		local okClass, c = pcall(function() return o.ClassName end)
 		return (okClass and c or "Inst") .. ":" .. tostring(okName and n or "?")
@@ -292,19 +288,12 @@ local function short(v, d, seen)
 	d = d or 0
 	seen = seen or {}
 
-	if d > 2 then return "{...}" end
+	if d > 1 then return "{...}" end
 	if v == nil then return "nil" end
 
 	local t = typeof and typeof(v) or type(v)
 
 	if t == "Instance" then return path(v) end
-
-	if t == "CFrame" or t == "Vector3" then
-		local p = t == "CFrame" and v.Position or v
-		return t .. "(" .. math.floor(p.X * 100) / 100 .. ","
-			.. math.floor(p.Y * 100) / 100 .. ","
-			.. math.floor(p.Z * 100) / 100 .. ")"
-	end
 
 	if type(v) == "number" then
 		if v == math.floor(v) then return tostring(v) end
@@ -316,11 +305,10 @@ local function short(v, d, seen)
 
 	if type(v) == "string" then
 		local s = v
-		if #s > 140 then s = s:sub(1, 137) .. "..." end
+		if #s > 120 then s = s:sub(1, 117) .. "..." end
 		s = s:gsub("\\", "\\\\")
 		s = s:gsub('"', '\\"')
 		s = s:gsub("\n", "\\n")
-		s = s:gsub("\r", "\\r")
 		return '"' .. s .. '"'
 	end
 
@@ -331,7 +319,7 @@ local function short(v, d, seen)
 		local out, n = {}, 0
 		local ok = pcall(function()
 			for k, x in pairs(v) do
-				if n < 8 then
+				if n < 6 then
 					n = n + 1
 					out[n] = tostring(k) .. "=" .. short(x, d + 1, seen)
 				end
@@ -355,74 +343,69 @@ local function fmt(a, from)
 	return table.concat(out, ", ")
 end
 
--- ================= module wrapping =================
+-- ================= module allowlist =================
 
-local scanning = false
+local PS = plr:FindFirstChild("PlayerScripts")
+local Mods = PS and PS:FindFirstChild("Modules")
+local Shared = RS:FindFirstChild("Shared")
 
-local function wrapTable(t, name, depth, seen)
-	if type(t) ~= "table" then return end
-	if wrapped[t] or seen[t] then return end
-	if depth > 2 then return end
+local MOD_SCRIPTS = {
+	{ "CarPartCmds", Mods and Mods:FindFirstChild("CarPartCmds") },
+	{ "PartStoreCatalog", Mods and Mods:FindFirstChild("PartStoreCatalog") },
+	{ "ClientData", Mods and Mods:FindFirstChild("ClientData") },
+	{ "CarAssembly", Shared and Shared:FindFirstChild("CarAssembly") },
+	{ "PartCondition", Shared and Shared:FindFirstChild("PartCondition") },
+	{ "ShopMachines", Shared and Shared:FindFirstChild("ShopMachines") },
+}
 
-	seen[t] = true
-	wrapped[t] = true
+local SKIP_MODULE_FN = {
+	Get = true,
+	GetAsync = true,
+	GetChildren = true,
+	GetDescendants = true,
+}
 
-	local okLoop, loopErr = pcall(function()
-		for k, v in pairs(t) do
-			if type(k) == "string" and type(v) == "function" then
+local function wrapModule(scriptObj, label)
+	if not scriptObj then return end
+
+	local okReq, mod = pcall(require, scriptObj)
+	if not okReq or type(mod) ~= "table" then return end
+
+	pcall(function()
+		for k, v in pairs(mod) do
+			if type(k) == "string" and type(v) == "function" and not SKIP_MODULE_FN[k] then
 				local orig = v
-				local key = name .. "." .. k
+				local key = label .. "." .. k
 
 				local repl
 				repl = function(...)
 					local a = pack(...)
-					local r = pack(pcall(function()
+					local okCall, res = pcall(function()
 						return orig(upk(a))
-					end))
+					end)
 
-					if not r[1] then
-						add("ERR", key .. "(" .. fmt(a) .. ") -> " .. short(r[2]))
-						error(r[2], 0)
+					if not okCall then
+						add("ERR", key .. "(" .. fmt(a) .. ") -> " .. short(res))
+						error(res, 0)
 					end
 
-					add("MOD", key .. "(" .. fmt(a) .. ") -> " .. fmt(r, 2))
-					return upk(r, 2)
+					-- do NOT format returns here; that can crash on live data tables
+					add("MOD", key .. "(" .. fmt(a) .. ")")
+
+					return res
 				end
 
-				if pcall(function() t[k] = repl end) then
+				if pcall(function() mod[k] = repl end) then
 					state.restores[#state.restores + 1] = function()
-						t[k] = orig
+						mod[k] = orig
 					end
 				end
-			elseif type(k) == "string" and type(v) == "table" then
-				wrapTable(v, name .. "." .. k, depth + 1, seen)
 			end
 		end
 	end)
-
-	if not okLoop then
-		add("ERR", "wrap " .. name .. " " .. short(loopErr))
-	end
 end
 
-local function scanModules(root, label)
-	if not root then return end
-
-	local ok, list = pcall(function() return root:GetDescendants() end)
-	if not ok then return end
-
-	for _, m in ipairs(list) do
-		local okIs = pcall(function() return m:IsA("ModuleScript") end)
-		if okIs and m:IsA("ModuleScript") then
-			local okReq, mod = pcall(require, m)
-			if okReq and type(mod) == "table" then
-				pcall(wrapTable, mod, label .. ":" .. m.Name, 0, {})
-			end
-		end
-	end
-end
-
--- ================= boot hooks =================
+-- ================= boot =================
 
 local ok, err = pcall(function()
 	restoreAll()
@@ -432,14 +415,15 @@ local ok, err = pcall(function()
 		return
 	end
 
-	local function hookRemote(key, targetOwner, method, cat)
-		local okTarget, target = pcall(function() return targetOwner[method] end)
+	local function hookRemote(keyName, owner, method, cat)
+		local okTarget, target = pcall(function() return owner[method] end)
 		if not okTarget or not target then
 			add("ERR", "missing " .. method)
 			return
 		end
 
 		local h = {}
+
 		h.repl = function(self, ...)
 			local a = pack(...)
 			local r = pack(pcall(function()
@@ -456,9 +440,9 @@ local ok, err = pcall(function()
 		end
 
 		local okHook, orig = pcall(hookfunction, target, h.repl)
-		if okHook and orig then
+		if okHook and orig and orig ~= h.repl then
 			h.orig = orig
-			state.hooks[key] = h
+			state.hooks[keyName] = h
 			add("INFO", method .. " hook on")
 		else
 			add("ERR", method .. " hook failed " .. tostring(orig))
@@ -477,91 +461,12 @@ local ok, err = pcall(function()
 		hookRemote("InvokeServer", RF, "InvokeServer", "REM")
 	end
 
-	local okBE, be = pcall(function() return Instance.new("BindableEvent") end)
-	if okBE and be then
-		hookRemote("BindableEvent.Fire", be, "Fire", "EVT")
-		pcall(function() be:Destroy() end)
+	-- module allowlist only, no require hook
+	for _, item in ipairs(MOD_SCRIPTS) do
+		pcall(wrapModule, item[2], item[1])
 	end
 
-	local function hookGlobal(name)
-		local env = (type(getgenv) == "function" and getgenv()) or _G
-		local orig = rawget(env, name) or _G[name]
-		if type(orig) ~= "function" then return end
-
-		local repl
-		repl = function(...)
-			local a = pack(...)
-			local r = pack(pcall(function()
-				return orig(upk(a))
-			end))
-
-			if not r[1] then
-				add("ERR", name .. "(" .. fmt(a) .. ") -> " .. short(r[2]))
-				error(r[2], 0)
-			end
-
-			add("GLB", name .. "(" .. fmt(a) .. ") -> " .. fmt(r, 2))
-			return upk(r, 2)
-		end
-
-		pcall(function() env[name] = repl end)
-		pcall(function() _G[name] = repl end)
-
-		state.restores[#state.restores + 1] = function()
-			pcall(function() env[name] = orig end)
-			pcall(function() _G[name] = orig end)
-		end
-	end
-
-	hookGlobal("firetouchinterest")
-	hookGlobal("fireproximityprompt")
-	hookGlobal("fireclickdetector")
-
-	-- catch modules required by the downloaded script
-	local oldRequire = require
-	local reqHook = {}
-
-	reqHook.repl = function(m)
-		local label = isInst(m) and path(m) or tostring(m)
-		local okReq, mod = pcall(oldRequire, m)
-
-		if not okReq then
-			error(mod, 0)
-		end
-
-		if not scanning then
-			add("MOD", "REQUIRE " .. label)
-		end
-
-		if type(mod) == "table" then
-			pcall(wrapTable, mod, label, 0, {})
-		end
-
-		return mod
-	end
-
-	local okHookReq, origReq = pcall(hookfunction, oldRequire, reqHook.repl)
-	if okHookReq and origReq and origReq ~= reqHook.repl then
-		reqHook.orig = origReq
-		state.hooks["require"] = reqHook
-		add("INFO", "require hook on")
-	else
-		add("ERR", "require hook failed")
-	end
-
-	-- pre-wrap known modules too
-	scanning = true
-	pcall(function()
-		local ps = plr:FindFirstChild("PlayerScripts")
-		local mods = ps and ps:FindFirstChild("Modules")
-		local shared = RS:FindFirstChild("Shared")
-
-		scanModules(mods, "Modules")
-		scanModules(shared, "Shared")
-	end)
-	scanning = false
-
-	-- client remote events
+	-- client events
 	pcall(function()
 		local function listen(e)
 			local okIs = pcall(function() return e:IsA("RemoteEvent") end)
@@ -572,7 +477,7 @@ local ok, err = pcall(function()
 
 			local c = e.OnClientEvent:Connect(function(...)
 				local a = pack(...)
-				add("EVT", path(e) .. ":OnClientEvent(" .. fmt(a) .. ")")
+				add("EVT", e.Name .. ":OnClientEvent(" .. fmt(a) .. ")")
 			end)
 
 			state.conns[#state.conns + 1] = c
@@ -586,7 +491,29 @@ local ok, err = pcall(function()
 		state.conns[#state.conns + 1] = c
 	end)
 
-	add("INFO", "recon spy ready · run downloaded script now")
+	-- one safe global listener
+	pcall(function()
+		local env = (type(getgenv) == "function" and getgenv()) or _G
+		local orig = env.firetouchinterest or _G.firetouchinterest
+		if type(orig) == "function" then
+			local repl
+			repl = function(...)
+				local a = pack(...)
+				add("GLB", "firetouchinterest(" .. fmt(a) .. ")")
+				return orig(upk(a))
+			end
+
+			pcall(function() env.firetouchinterest = repl end)
+			pcall(function() _G.firetouchinterest = repl end)
+
+			state.restores[#state.restores + 1] = function()
+				pcall(function() env.firetouchinterest = orig end)
+				pcall(function() _G.firetouchinterest = orig end)
+			end
+		end
+	end)
+
+	add("INFO", "safe recon ready · run downloaded script now")
 end)
 
 if not ok then
@@ -594,7 +521,7 @@ if not ok then
 	add("ERR", "INIT ERROR " .. tostring(err))
 end
 
--- ================= dragging =================
+-- ================= drag =================
 
 local dragging, startInput, startPos, moveConn
 
