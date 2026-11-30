@@ -5,15 +5,17 @@ print("[Junkyard] loaded")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local mouse = player:GetMouse()
 
-local WINDOW_WIDTH = 300
-local WINDOW_HEIGHT = 392
+local WINDOW_WIDTH = 320
+local WINDOW_HEIGHT = 420
 local PILL_WIDTH = 200
 local PILL_HEIGHT = 46
+local MAX_ALERTS = 60
 
 local COLORS = {
 	accent = Color3.fromRGB(90, 120, 255),
@@ -27,6 +29,7 @@ local COLORS = {
 	list = Color3.fromRGB(30, 30, 36),
 	danger = Color3.fromRGB(220, 60, 60),
 	live = Color3.fromRGB(90, 220, 130),
+	alert = Color3.fromRGB(255, 200, 90),
 }
 
 -- "Junkyard_Civic" -> "Civic"
@@ -52,6 +55,49 @@ local function displayPath(instance)
 		return cleanPath(full)
 	end
 	return instance.Name
+end
+
+local function stripTags(s)
+	return (s:gsub("<[^>]->", ""))
+end
+
+-- Pull readable text out of whatever the remote sends.
+local function collectText(value, out, depth)
+	if type(value) == "string" then
+		local s = stripTags(value)
+		if s ~= "" then
+			out[#out + 1] = s
+		end
+	elseif type(value) == "number" then
+		out[#out + 1] = tostring(value)
+	elseif type(value) == "table" and depth < 2 then
+		local preferred = value.Text or value.Message or value.Msg or value.Content
+		if type(preferred) == "string" then
+			local s = stripTags(preferred)
+			if s ~= "" then
+				out[#out + 1] = s
+			end
+		else
+			local keys = {}
+			for k in pairs(value) do
+				keys[#keys + 1] = k
+			end
+			table.sort(keys, function(a, b)
+				return tostring(a) < tostring(b)
+			end)
+			for _, k in ipairs(keys) do
+				collectText(value[k], out, depth + 1)
+			end
+		end
+	end
+end
+
+local function formatAlert(...)
+	local out = {}
+	for i = 1, select("#", ...) do
+		collectText(select(i, ...), out, 0)
+	end
+	return table.concat(out, " ")
 end
 
 local function makeScrollingFrame(parent)
@@ -131,7 +177,7 @@ header.Parent = window
 local title = Instance.new("TextLabel")
 title.Text = "Junkyard Cars"
 title.Position = UDim2.fromOffset(14, 7)
-title.Size = UDim2.new(0, 190, 0, 20)
+title.Size = UDim2.new(0, 210, 0, 20)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 16
@@ -142,7 +188,7 @@ title.Parent = header
 local countLabel = Instance.new("TextLabel")
 countLabel.Text = "Scanning…"
 countLabel.Position = UDim2.fromOffset(14, 27)
-countLabel.Size = UDim2.new(0, 190, 0, 14)
+countLabel.Size = UDim2.new(0, 210, 0, 14)
 countLabel.BackgroundTransparency = 1
 countLabel.Font = Enum.Font.Gotham
 countLabel.TextSize = 11
@@ -185,53 +231,45 @@ closeCorner.CornerRadius = UDim.new(0, 7)
 closeCorner.Parent = closeButton
 
 -- Tabs
-local carsTab = Instance.new("TextButton")
-carsTab.Name = "CarsTab"
-carsTab.Text = "Cars (0)"
-carsTab.Position = UDim2.fromOffset(10, 54)
-carsTab.Size = UDim2.fromOffset(137, 26)
-carsTab.BackgroundColor3 = COLORS.accent
-carsTab.BorderSizePixel = 0
-carsTab.AutoButtonColor = false
-carsTab.Font = Enum.Font.GothamBold
-carsTab.TextSize = 12
-carsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
-carsTab.Parent = window
+local function makeTab(name, text, x)
+	local button = Instance.new("TextButton")
+	button.Name = name
+	button.Text = text
+	button.Position = UDim2.fromOffset(x, 54)
+	button.Size = UDim2.fromOffset(96, 26)
+	button.BackgroundColor3 = COLORS.surface
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = false
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 11
+	button.TextColor3 = COLORS.muted
+	button.Parent = window
 
-local carsTabCorner = Instance.new("UICorner")
-carsTabCorner.CornerRadius = UDim.new(0, 8)
-carsTabCorner.Parent = carsTab
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = button
 
-local logTab = Instance.new("TextButton")
-logTab.Name = "LogTab"
-logTab.Text = "Log (0)"
-logTab.Position = UDim2.fromOffset(153, 54)
-logTab.Size = UDim2.fromOffset(137, 26)
-logTab.BackgroundColor3 = COLORS.surface
-logTab.BorderSizePixel = 0
-logTab.AutoButtonColor = false
-logTab.Font = Enum.Font.GothamBold
-logTab.TextSize = 12
-logTab.TextColor3 = COLORS.muted
-logTab.Parent = window
+	return button
+end
 
-local logTabCorner = Instance.new("UICorner")
-logTabCorner.CornerRadius = UDim.new(0, 8)
-logTabCorner.Parent = logTab
+local carsTab = makeTab("CarsTab", "Cars (0)", 10)
+local logTab = makeTab("LogTab", "Log (0)", 112)
+local alertsTab = makeTab("AlertsTab", "Alerts (0)", 214)
 
 -- Pages
-local carsPage = Instance.new("Frame")
-carsPage.Position = UDim2.fromOffset(10, 86)
-carsPage.Size = UDim2.new(1, -20, 1, -122)
-carsPage.BackgroundTransparency = 1
-carsPage.Parent = window
+local function makePage()
+	local page = Instance.new("Frame")
+	page.Position = UDim2.fromOffset(10, 86)
+	page.Size = UDim2.new(1, -20, 1, -122)
+	page.BackgroundTransparency = 1
+	page.Visible = false
+	page.Parent = window
+	return page
+end
 
-local logPage = Instance.new("Frame")
-logPage.Position = UDim2.fromOffset(10, 86)
-logPage.Size = UDim2.new(1, -20, 1, -122)
-logPage.BackgroundTransparency = 1
-logPage.Visible = false
-logPage.Parent = window
+local carsPage = makePage()
+local logPage = makePage()
+local alertsPage = makePage()
 
 -- Cars page
 local carsList = makeScrollingFrame(carsPage)
@@ -275,6 +313,45 @@ copyLuaCorner.Parent = copyLuaButton
 local logList = makeScrollingFrame(logPage)
 logList.Position = UDim2.fromOffset(0, 32)
 logList.Size = UDim2.new(1, 0, 1, -32)
+
+-- Alerts page
+local copyAlertsButton = Instance.new("TextButton")
+copyAlertsButton.Name = "CopyAlertsButton"
+copyAlertsButton.Text = "Copy all"
+copyAlertsButton.Position = UDim2.fromOffset(0, 0)
+copyAlertsButton.Size = UDim2.fromOffset(96, 26)
+copyAlertsButton.BackgroundColor3 = COLORS.surface
+copyAlertsButton.BorderSizePixel = 0
+copyAlertsButton.AutoButtonColor = false
+copyAlertsButton.Font = Enum.Font.GothamBold
+copyAlertsButton.TextSize = 12
+copyAlertsButton.TextColor3 = COLORS.text
+copyAlertsButton.Parent = alertsPage
+
+local copyAlertsCorner = Instance.new("UICorner")
+copyAlertsCorner.CornerRadius = UDim.new(0, 8)
+copyAlertsCorner.Parent = copyAlertsButton
+
+local clearAlertsButton = Instance.new("TextButton")
+clearAlertsButton.Name = "ClearAlertsButton"
+clearAlertsButton.Text = "Clear"
+clearAlertsButton.Position = UDim2.fromOffset(102, 0)
+clearAlertsButton.Size = UDim2.fromOffset(96, 26)
+clearAlertsButton.BackgroundColor3 = COLORS.surface
+clearAlertsButton.BorderSizePixel = 0
+clearAlertsButton.AutoButtonColor = false
+clearAlertsButton.Font = Enum.Font.GothamBold
+clearAlertsButton.TextSize = 12
+clearAlertsButton.TextColor3 = COLORS.muted
+clearAlertsButton.Parent = alertsPage
+
+local clearAlertsCorner = Instance.new("UICorner")
+clearAlertsCorner.CornerRadius = UDim.new(0, 8)
+clearAlertsCorner.Parent = clearAlertsButton
+
+local alertsList = makeScrollingFrame(alertsPage)
+alertsList.Position = UDim2.fromOffset(0, 32)
+alertsList.Size = UDim2.new(1, 0, 1, -32)
 
 -- Hover readout
 local hoverLabel = Instance.new("TextLabel")
@@ -389,16 +466,19 @@ hoverHighlight.Enabled = false
 hoverHighlight.Parent = workspace
 
 -- State
-local cars = {}            -- { { model, raw, name } }
-local allModels = {}       -- { { raw, name, path } }
-local carsByRaw = {}       -- raw name -> car row
-local logRowsByRaw = {}    -- raw name -> log row
+local cars = {}
+local allModels = {}
+local carsByRaw = {}
+local logRowsByRaw = {}
 local currentHoverName = nil
 local lastHoverName = nil
 local carsFolder = nil
 local minimized = false
 local mouseOverWindow = false
 local activeTab = "cars"
+
+local alerts = {}
+local unreadAlerts = 0
 
 -- Functions
 local function updateCounts()
@@ -629,7 +709,6 @@ local function scanCars()
 		table.insert(currentRaw, entry.raw)
 	end
 
-	-- Build the unique car-name list
 	local seen = {}
 	local newCars = {}
 	for _, model in ipairs(found) do
@@ -664,13 +743,12 @@ local function scanCars()
 		rebuildCarsRows()
 	end
 
-	if not sameModels(rawNames, (function()
-		local t = {}
-		for _, e in ipairs(allModels) do
-			table.insert(t, e.raw)
-		end
-		return t
-	end)()) then
+	local oldLogRaw = {}
+	for _, e in ipairs(allModels) do
+		table.insert(oldLogRaw, e.raw)
+	end
+
+	if not sameModels(rawNames, oldLogRaw) then
 		allModels = newLog
 		rebuildLogRows()
 	end
@@ -693,23 +771,108 @@ local function setMinimized(value)
 	end
 end
 
+local function updateAlertsTabLabel()
+	local label = "Alerts (" .. #alerts .. ")"
+	if unreadAlerts > 0 then
+		label = "• " .. label
+	end
+	alertsTab.Text = label
+end
+
+local function rebuildAlertsRows()
+	for _, child in ipairs(alertsList:GetChildren()) do
+		if child:IsA("TextLabel") then
+			child:Destroy()
+		end
+	end
+
+	if #alerts == 0 then
+		local empty = Instance.new("TextLabel")
+		empty.Size = UDim2.new(1, 0, 0, 80)
+		empty.BackgroundTransparency = 1
+		empty.Font = Enum.Font.Gotham
+		empty.TextSize = 13
+		empty.TextColor3 = COLORS.muted
+		empty.TextWrapped = true
+		empty.TextYAlignment = Enum.TextYAlignment.Center
+		empty.Text = "No alerts yet.\nWaiting for server messages."
+		empty.Parent = alertsList
+		return
+	end
+
+	for index, entry in ipairs(alerts) do
+		local row = Instance.new("TextLabel")
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, 0, 0, 0)
+		row.AutomaticSize = Enum.AutomaticSize.Y
+		row.BackgroundColor3 = COLORS.surface
+		row.BackgroundTransparency = 0.15
+		row.BorderSizePixel = 0
+		row.Font = Enum.Font.Gotham
+		row.TextSize = 12
+		row.TextWrapped = true
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.TextYAlignment = Enum.TextYAlignment.Top
+		row.TextColor3 = COLORS.text
+		row.Text = entry.text
+		row.Parent = alertsList
+
+		local rowCorner = Instance.new("UICorner")
+		rowCorner.CornerRadius = UDim.new(0, 7)
+		rowCorner.Parent = row
+
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 6)
+		pad.PaddingBottom = UDim.new(0, 6)
+		pad.PaddingLeft = UDim.new(0, 8)
+		pad.PaddingRight = UDim.new(0, 8)
+		pad.Parent = row
+	end
+end
+
+local function pushAlert(text)
+	table.insert(alerts, 1, {
+		text = text,
+		time = os.date("%H:%M:%S"),
+	})
+
+	while #alerts > MAX_ALERTS do
+		table.remove(alerts)
+	end
+
+	if activeTab ~= "alerts" then
+		unreadAlerts += 1
+	end
+
+	rebuildAlertsRows()
+	updateAlertsTabLabel()
+	print("[Junkyard] alert:", text)
+end
+
 local function setTab(tab)
 	activeTab = tab
-	local carsActive = tab == "cars"
 
-	carsPage.Visible = carsActive
-	logPage.Visible = not carsActive
+	carsPage.Visible = tab == "cars"
+	logPage.Visible = tab == "log"
+	alertsPage.Visible = tab == "alerts"
 
-	if carsActive then
-		carsTab.BackgroundColor3 = COLORS.accent
-		carsTab.TextColor3 = Color3.fromRGB(255, 255, 255)
-		logTab.BackgroundColor3 = COLORS.surface
-		logTab.TextColor3 = COLORS.muted
-	else
-		carsTab.BackgroundColor3 = COLORS.surface
-		carsTab.TextColor3 = COLORS.muted
-		logTab.BackgroundColor3 = COLORS.accent
-		logTab.TextColor3 = Color3.fromRGB(255, 255, 255)
+	local function style(button, active)
+		if active then
+			button.BackgroundColor3 = COLORS.accent
+			button.TextColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			button.BackgroundColor3 = COLORS.surface
+			button.TextColor3 = COLORS.muted
+		end
+	end
+
+	style(carsTab, tab == "cars")
+	style(logTab, tab == "log")
+	style(alertsTab, tab == "alerts")
+
+	if tab == "alerts" then
+		unreadAlerts = 0
+		updateAlertsTabLabel()
 	end
 end
 
@@ -930,30 +1093,25 @@ addHover(closeButton, COLORS.surface, COLORS.danger, COLORS.muted, Color3.fromRG
 addHover(openButton, COLORS.accent, COLORS.accentHover)
 addHover(copyListButton, COLORS.surface, COLORS.surfaceHover)
 addHover(copyLuaButton, COLORS.surface, COLORS.surfaceHover)
+addHover(copyAlertsButton, COLORS.surface, COLORS.surfaceHover)
+addHover(clearAlertsButton, COLORS.surface, COLORS.surfaceHover, COLORS.muted, COLORS.text)
 
-carsTab.MouseEnter:Connect(function()
-	if activeTab ~= "cars" then
-		carsTab.BackgroundColor3 = COLORS.surfaceHover
-	end
-end)
+local function addTabHover(button, tabName)
+	button.MouseEnter:Connect(function()
+		if activeTab ~= tabName then
+			button.BackgroundColor3 = COLORS.surfaceHover
+		end
+	end)
+	button.MouseLeave:Connect(function()
+		if activeTab ~= tabName then
+			button.BackgroundColor3 = COLORS.surface
+		end
+	end)
+end
 
-carsTab.MouseLeave:Connect(function()
-	if activeTab ~= "cars" then
-		carsTab.BackgroundColor3 = COLORS.surface
-	end
-end)
-
-logTab.MouseEnter:Connect(function()
-	if activeTab ~= "log" then
-		logTab.BackgroundColor3 = COLORS.surfaceHover
-	end
-end)
-
-logTab.MouseLeave:Connect(function()
-	if activeTab ~= "log" then
-		logTab.BackgroundColor3 = COLORS.surface
-	end
-end)
+addTabHover(carsTab, "cars")
+addTabHover(logTab, "log")
+addTabHover(alertsTab, "alerts")
 
 -- Events
 minimizeButton.MouseButton1Click:Connect(function()
@@ -977,6 +1135,10 @@ end)
 
 logTab.MouseButton1Click:Connect(function()
 	setTab("log")
+end)
+
+alertsTab.MouseButton1Click:Connect(function()
+	setTab("alerts")
 end)
 
 copyListButton.MouseButton1Click:Connect(function()
@@ -1006,10 +1168,60 @@ copyLuaButton.MouseButton1Click:Connect(function()
 	copyText(table.concat(lines, "\n"), copyLuaButton, "Copy Lua")
 end)
 
+copyAlertsButton.MouseButton1Click:Connect(function()
+	if #alerts == 0 then
+		return
+	end
+
+	local lines = {}
+	for _, entry in ipairs(alerts) do
+		table.insert(lines, "[" .. entry.time .. "] " .. entry.text)
+	end
+
+	copyText(table.concat(lines, "\n"), copyAlertsButton, "Copy all")
+end)
+
+clearAlertsButton.MouseButton1Click:Connect(function()
+	alerts = {}
+	unreadAlerts = 0
+	rebuildAlertsRows()
+	updateAlertsTabLabel()
+end)
+
 -- Initial state
 setTab("cars")
 scanCars()
 updateCounts()
+rebuildAlertsRows()
+updateAlertsTabLabel()
+
+-- Capture the server's system chat remote
+task.spawn(function()
+	local ok, remote = pcall(function()
+		local remotes = ReplicatedStorage:WaitForChild("Remotes", 30)
+		local events = remotes and remotes:WaitForChild("Events", 30)
+		return events and events:WaitForChild("ShowSystemChatMsg", 30)
+	end)
+
+	if not ok or not remote then
+		warn("[Junkyard] ShowSystemChatMsg not found")
+		return
+	end
+
+	if not (remote:IsA("RemoteEvent") or remote:IsA("UnreliableRemoteEvent")) then
+		warn("[Junkyard] ShowSystemChatMsg is not a RemoteEvent")
+		return
+	end
+
+	remote.OnClientEvent:Connect(function(...)
+		local text = formatAlert(...)
+		if text ~= "" then
+			pushAlert(text)
+		end
+	end)
+
+	print("[Junkyard] alert hook ready")
+end)
 
 task.spawn(function()
 	while true do
