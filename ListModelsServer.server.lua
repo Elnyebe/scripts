@@ -1,31 +1,42 @@
--- Remote Logger (fixed)
-print("[RemoteLogger] loading")
+-- Known-remote logger
+print("[RLOG] start")
 
+local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
+local UIS = game:GetService("UserInputService")
+local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+local KNOWN = {
+	AcceptCustomerJob = true,
+	CompleteCustomerJob = true,
+	BuyStorePart = true,
+	DetachEnginePart = true,
+	DetachChassisPart = true,
+	InstallEngineComponent = true,
+	InstallChassisPart = true,
+	WithdrawPart = true,
+	RepairPart = true,
+	ShowSystemChatMsg = true,
+}
 
-local MAX_LINES = 2000
-local env = (getgenv and getgenv()) or _G
+local lines = {}
+local dirty = false
+local paused = false
+local running = true
+local namecallCount = 0
 
--- ---------- Serializer ----------
-local function describe(value, depth, seen)
+local function fmt(value, depth)
 	depth = depth or 0
-	seen = seen or {}
 	local t = typeof(value)
 
 	if t == "nil" then
 		return "nil"
 	elseif t == "string" then
 		local s = value
-		if #s > 160 then
-			s = s:sub(1, 160) .. "…"
+		if #s > 180 then
+			s = s:sub(1, 180) .. "…"
 		end
-		s = s:gsub("\n", "\\n")
-		return '"' .. s .. '"'
+		return '"' .. s:gsub("\n", "\\n") .. '"'
 	elseif t == "number" or t == "boolean" then
 		return tostring(value)
 	elseif t == "Instance" then
@@ -34,67 +45,42 @@ local function describe(value, depth, seen)
 		end)
 		return value.ClassName .. "[" .. (ok and full or value.Name) .. "]"
 	elseif t == "table" then
-		if seen[value] then
-			return "<cycle>"
-		end
-		if depth >= 3 then
+		if depth >= 2 then
 			return "{…}"
 		end
-		seen[value] = true
 		local parts = {}
-		local count = 0
+		local n = 0
 		for k, v in pairs(value) do
-			count += 1
-			if count > 20 then
+			n += 1
+			if n > 15 then
 				parts[#parts + 1] = "…"
 				break
 			end
-			local key = (type(k) == "string") and k or tostring(k)
-			parts[#parts + 1] = key .. "=" .. describe(v, depth + 1, seen)
+			parts[#parts + 1] = tostring(k) .. "=" .. fmt(v, depth + 1)
 		end
-		seen[value] = nil
 		return "{" .. table.concat(parts, ", ") .. "}"
-	elseif t == "Vector3" or t == "Vector2" or t == "CFrame" or t == "Color3"
-		or t == "UDim2" or t == "UDim" or t == "EnumItem" or t == "BrickColor" then
-		return tostring(value)
-	elseif t == "function" then
-		return "<function>"
 	else
-		return "<" .. tostring(t) .. ">"
+		return "<" .. t .. ">"
 	end
 end
 
-local function describePack(pack)
+local function fmtPack(pack)
 	local out = {}
 	for i = 1, pack.n do
-		out[i] = describe(pack[i])
+		out[i] = fmt(pack[i])
 	end
 	return table.concat(out, ", ")
 end
 
-local function safeDescribePack(pack)
-	local ok, text = pcall(describePack, pack)
-	if ok then
-		return text
-	end
-	return "<describe error>"
-end
-
-local function shortRemote(instance)
+local function shortPath(obj)
 	local ok, full = pcall(function()
-		return instance:GetFullName()
+		return obj:GetFullName()
 	end)
 	if ok and full then
 		return (full:gsub("^ReplicatedStorage%.", ""))
 	end
-	return instance.Name
+	return obj.Name
 end
-
--- ---------- Log buffer ----------
-local lines = {}
-local dirty = false
-local paused = false
-local running = true
 
 local function stamp()
 	return os.date("%H:%M:%S") .. "." .. string.format("%03d", math.floor((os.clock() % 1) * 1000))
@@ -104,22 +90,12 @@ local function addLine(text)
 	if paused then
 		return
 	end
-
 	lines[#lines + 1] = "[" .. stamp() .. "] " .. text
-	while #lines > MAX_LINES do
+	while #lines > 2000 do
 		table.remove(lines, 1)
 	end
 	dirty = true
-	print("[RemoteLog] " .. text)
-end
-
-env.__remoteLoggerSink = addLine
-
-local function emit(text)
-	local sink = env.__remoteLoggerSink
-	if sink then
-		pcall(sink, text)
-	end
+	print("[RLOG] " .. text)
 end
 
 -- ---------- GUI ----------
@@ -136,7 +112,6 @@ local COLORS = {
 	text = Color3.fromRGB(235, 235, 242),
 	muted = Color3.fromRGB(150, 150, 162),
 	accent = Color3.fromRGB(90, 120, 255),
-	danger = Color3.fromRGB(220, 60, 60),
 }
 
 local WIDTH, HEIGHT = 560, 340
@@ -146,7 +121,6 @@ gui.Name = "RemoteLoggerGui"
 gui.ResetOnSpawn = false
 
 local window = Instance.new("Frame")
-window.Name = "Window"
 window.Position = UDim2.new(0, 20, 1, -HEIGHT - 20)
 window.Size = UDim2.fromOffset(WIDTH, HEIGHT)
 window.BackgroundColor3 = COLORS.bg
@@ -158,14 +132,7 @@ local windowCorner = Instance.new("UICorner")
 windowCorner.CornerRadius = UDim.new(0, 12)
 windowCorner.Parent = window
 
-local windowStroke = Instance.new("UIStroke")
-windowStroke.Color = Color3.fromRGB(70, 70, 82)
-windowStroke.Thickness = 1
-windowStroke.Transparency = 0.4
-windowStroke.Parent = window
-
 local header = Instance.new("Frame")
-header.Name = "Header"
 header.Size = UDim2.new(1, 0, 0, 34)
 header.BackgroundColor3 = COLORS.header
 header.BorderSizePixel = 0
@@ -175,13 +142,6 @@ header.Parent = window
 local headerCorner = Instance.new("UICorner")
 headerCorner.CornerRadius = UDim.new(0, 12)
 headerCorner.Parent = header
-
-local headerCover = Instance.new("Frame")
-headerCover.Position = UDim2.new(0, 0, 1, -12)
-headerCover.Size = UDim2.new(1, 0, 0, 12)
-headerCover.BackgroundColor3 = COLORS.header
-headerCover.BorderSizePixel = 0
-headerCover.Parent = header
 
 local title = Instance.new("TextLabel")
 title.Text = "Remote Logger"
@@ -195,9 +155,9 @@ title.TextColor3 = COLORS.text
 title.Parent = header
 
 local countLabel = Instance.new("TextLabel")
-countLabel.Text = "0 lines"
+countLabel.Text = "0"
 countLabel.Position = UDim2.fromOffset(150, 0)
-countLabel.Size = UDim2.fromOffset(100, 34)
+countLabel.Size = UDim2.fromOffset(80, 34)
 countLabel.BackgroundTransparency = 1
 countLabel.Font = Enum.Font.Gotham
 countLabel.TextSize = 10
@@ -205,49 +165,45 @@ countLabel.TextXAlignment = Enum.TextXAlignment.Left
 countLabel.TextColor3 = COLORS.muted
 countLabel.Parent = header
 
-local function makeButton(text, x, width, color, textColor)
-	local button = Instance.new("TextButton")
-	button.Text = text
-	button.Position = UDim2.fromOffset(x, 6)
-	button.Size = UDim2.fromOffset(width, 22)
-	button.BackgroundColor3 = color or COLORS.surface
-	button.BorderSizePixel = 0
-	button.AutoButtonColor = false
-	button.Font = Enum.Font.GothamBold
-	button.TextSize = 10
-	button.TextColor3 = textColor or COLORS.text
-	button.Parent = header
+local function makeButton(text, x, width)
+	local b = Instance.new("TextButton")
+	b.Text = text
+	b.Position = UDim2.fromOffset(x, 6)
+	b.Size = UDim2.fromOffset(width, 22)
+	b.BackgroundColor3 = COLORS.surface
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = false
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 10
+	b.TextColor3 = COLORS.text
+	b.Parent = header
 
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
-	corner.Parent = button
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 6)
+	c.Parent = b
 
-	button.MouseEnter:Connect(function()
-		button.BackgroundColor3 = COLORS.hover
+	b.MouseEnter:Connect(function()
+		b.BackgroundColor3 = COLORS.hover
 	end)
-	button.MouseLeave:Connect(function()
-		button.BackgroundColor3 = color or COLORS.surface
+	b.MouseLeave:Connect(function()
+		b.BackgroundColor3 = COLORS.surface
 	end)
 
-	return button
+	return b
 end
 
 local copyButton = makeButton("Copy", WIDTH - 242, 40)
 local clearButton = makeButton("Clear", WIDTH - 198, 40)
 local pauseButton = makeButton("Pause", WIDTH - 154, 44)
 local testButton = makeButton("Test", WIDTH - 104, 34)
-local minimizeButton = makeButton("—", WIDTH - 60, 24)
 local closeButton = makeButton("✕", WIDTH - 32, 24)
 
--- Log view
 local scroller = Instance.new("ScrollingFrame")
-scroller.Name = "Log"
 scroller.Position = UDim2.fromOffset(6, 40)
 scroller.Size = UDim2.new(1, -12, 1, -46)
 scroller.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 scroller.BorderSizePixel = 0
 scroller.ScrollBarThickness = 5
-scroller.ScrollBarImageColor3 = Color3.fromRGB(80, 80, 95)
 scroller.CanvasSize = UDim2.new()
 scroller.Parent = window
 
@@ -255,12 +211,12 @@ local scrollerCorner = Instance.new("UICorner")
 scrollerCorner.CornerRadius = UDim.new(0, 8)
 scrollerCorner.Parent = scroller
 
-local scrollerPad = Instance.new("UIPadding")
-scrollerPad.PaddingTop = UDim.new(0, 6)
-scrollerPad.PaddingBottom = UDim.new(0, 6)
-scrollerPad.PaddingLeft = UDim.new(0, 8)
-scrollerPad.PaddingRight = UDim.new(0, 8)
-scrollerPad.Parent = scroller
+local pad = Instance.new("UIPadding")
+pad.PaddingTop = UDim.new(0, 6)
+pad.PaddingBottom = UDim.new(0, 6)
+pad.PaddingLeft = UDim.new(0, 8)
+pad.PaddingRight = UDim.new(0, 8)
+pad.Parent = scroller
 
 local logLabel = Instance.new("TextLabel")
 logLabel.Size = UDim2.new(1, 0, 0, 0)
@@ -278,54 +234,6 @@ logLabel.Parent = scroller
 logLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 	scroller.CanvasSize = UDim2.new(0, 0, 0, logLabel.AbsoluteSize.Y + 12)
 end)
-
--- Minimized pill
-local pill = Instance.new("Frame")
-pill.Name = "Minimized"
-pill.Position = window.Position
-pill.Size = UDim2.fromOffset(190, 34)
-pill.BackgroundColor3 = COLORS.header
-pill.BorderSizePixel = 0
-pill.Active = true
-pill.Visible = false
-pill.Parent = gui
-
-local pillCorner = Instance.new("UICorner")
-pillCorner.CornerRadius = UDim.new(0, 10)
-pillCorner.Parent = pill
-
-local pillStroke = Instance.new("UIStroke")
-pillStroke.Color = Color3.fromRGB(70, 70, 82)
-pillStroke.Thickness = 1
-pillStroke.Transparency = 0.4
-pillStroke.Parent = pill
-
-local pillTitle = Instance.new("TextLabel")
-pillTitle.Text = "Remote Logger"
-pillTitle.Position = UDim2.fromOffset(12, 0)
-pillTitle.Size = UDim2.new(0, 120, 1, 0)
-pillTitle.BackgroundTransparency = 1
-pillTitle.Font = Enum.Font.GothamBold
-pillTitle.TextSize = 12
-pillTitle.TextXAlignment = Enum.TextXAlignment.Left
-pillTitle.TextColor3 = COLORS.text
-pillTitle.Parent = pill
-
-local pillOpen = Instance.new("TextButton")
-pillOpen.Text = "Open"
-pillOpen.Position = UDim2.fromOffset(140, 7)
-pillOpen.Size = UDim2.fromOffset(40, 20)
-pillOpen.BackgroundColor3 = COLORS.accent
-pillOpen.BorderSizePixel = 0
-pillOpen.AutoButtonColor = false
-pillOpen.Font = Enum.Font.GothamBold
-pillOpen.TextSize = 10
-pillOpen.TextColor3 = Color3.fromRGB(255, 255, 255)
-pillOpen.Parent = pill
-
-local pillOpenCorner = Instance.new("UICorner")
-pillOpenCorner.CornerRadius = UDim.new(0, 6)
-pillOpenCorner.Parent = pillOpen
 
 -- ---------- Dragging ----------
 local dragTarget = nil
@@ -351,14 +259,7 @@ header.InputBegan:Connect(function(input)
 	end
 end)
 
-pill.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
-		beginDrag(input, pill)
-	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
+UIS.InputChanged:Connect(function(input)
 	if not dragTarget then
 		return
 	end
@@ -376,19 +277,7 @@ UserInputService.InputChanged:Connect(function(input)
 	)
 end)
 
-local function setMinimized(value)
-	if value then
-		pill.Position = window.Position
-		pill.Visible = true
-		window.Visible = false
-	else
-		window.Position = pill.Position
-		window.Visible = true
-		pill.Visible = false
-	end
-end
-
--- ---------- GUI refresh (fixed) ----------
+-- ---------- Refresh loop ----------
 task.spawn(function()
 	while running do
 		task.wait(0.2)
@@ -400,16 +289,16 @@ task.spawn(function()
 		if dirty then
 			dirty = false
 
-			local wasAtBottom = true
+			local atBottom = true
 			if scroller.AbsoluteCanvasSize.Y > scroller.AbsoluteWindowSize.Y then
-				wasAtBottom = (scroller.CanvasPosition.Y + scroller.AbsoluteWindowSize.Y)
+				atBottom = (scroller.CanvasPosition.Y + scroller.AbsoluteWindowSize.Y)
 					>= (scroller.AbsoluteCanvasSize.Y - 60)
 			end
 
 			logLabel.Text = table.concat(lines, "\n")
 			countLabel.Text = #lines .. " lines"
 
-			if wasAtBottom then
+			if atBottom then
 				task.defer(function()
 					scroller.CanvasPosition = Vector2.new(
 						0,
@@ -424,7 +313,6 @@ end)
 -- ---------- Buttons ----------
 copyButton.MouseButton1Click:Connect(function()
 	local text = table.concat(lines, "\n")
-
 	local ok = pcall(function()
 		setclipboard(text)
 	end)
@@ -455,64 +343,107 @@ pauseButton.MouseButton1Click:Connect(function()
 end)
 
 testButton.MouseButton1Click:Connect(function()
-	addLine("TEST LINE " .. tostring(math.random(1000, 9999)))
-end)
-
-minimizeButton.MouseButton1Click:Connect(function()
-	setMinimized(true)
-end)
-
-pillOpen.MouseButton1Click:Connect(function()
-	setMinimized(false)
+	addLine("TEST " .. math.random(1000, 9999))
 end)
 
 closeButton.MouseButton1Click:Connect(function()
 	running = false
-	env.__remoteLoggerSink = nil
 	gui:Destroy()
 end)
 
+-- ---------- Resolve known remotes ----------
+local remotesRoot = RS:FindFirstChild("Remotes")
+local functionsFolder = remotesRoot and remotesRoot:FindFirstChild("Functions")
+local eventsFolder = remotesRoot and remotesRoot:FindFirstChild("Events")
+
+local resolved = 0
+local missing = {}
+
+for name in pairs(KNOWN) do
+	local obj = (functionsFolder and functionsFolder:FindFirstChild(name))
+		or (eventsFolder and eventsFolder:FindFirstChild(name))
+	if obj then
+		resolved += 1
+	else
+		table.insert(missing, name)
+	end
+end
+
+addLine("known remotes: " .. resolved .. "/" .. (resolved + #missing) .. " found")
+if #missing > 0 then
+	addLine("missing: " .. table.concat(missing, ", "))
+end
+
+-- ---------- Incoming watchers ----------
+local watched = {}
+
+local function watch(object)
+	if watched[object] then
+		return
+	end
+	watched[object] = true
+
+	if object:IsA("RemoteEvent") or object:IsA("UnreliableRemoteEvent") then
+		object.OnClientEvent:Connect(function(...)
+			addLine("IN Event " .. shortPath(object) .. "(" .. fmtPack(table.pack(...)) .. ")")
+		end)
+	elseif object:IsA("RemoteFunction") then
+		local original = object.OnClientInvoke
+		if original then
+			object.OnClientInvoke = function(...)
+				addLine("IN InvokeClient " .. shortPath(object) .. "(" .. fmtPack(table.pack(...)) .. ")")
+				local results = table.pack(original(...))
+				addLine("RET InvokeClient " .. shortPath(object) .. " -> " .. fmtPack(results))
+				return table.unpack(results, 1, results.n)
+			end
+		end
+	end
+end
+
+for _, object in ipairs(RS:GetDescendants()) do
+	pcall(watch, object)
+end
+RS.DescendantAdded:Connect(function(object)
+	pcall(watch, object)
+end)
+
 -- ---------- Outgoing hook ----------
-local function namecallHandler(old, self, ...)
+local function handleNamecall(old, self, ...)
+	namecallCount += 1
+
 	local method = (getnamecallmethod and getnamecallmethod()) or ""
 
-	if (method == "FireServer" or method == "InvokeServer")
-		and typeof(self) == "Instance"
-		and (self.ClassName == "RemoteEvent"
-			or self.ClassName == "UnreliableRemoteEvent"
-			or self.ClassName == "RemoteFunction") then
-
-		local args = table.pack(...)
-		local argText = safeDescribePack(args)
-
-		if method == "InvokeServer" then
-			local results = table.pack(old(self, ...))
-			emit("OUT InvokeServer " .. shortRemote(self) .. "(" .. argText .. ") -> "
-				.. safeDescribePack(results))
-			return table.unpack(results, 1, results.n)
+	if method == "FireServer" or method == "InvokeServer" then
+		local isRemote = false
+		if typeof(self) == "Instance" then
+			local cn = self.ClassName
+			isRemote = (cn == "RemoteEvent" or cn == "UnreliableRemoteEvent" or cn == "RemoteFunction")
 		end
 
-		emit("OUT FireServer " .. shortRemote(self) .. "(" .. argText .. ")")
-		return old(self, ...)
+		if isRemote then
+			local args = table.pack(...)
+			local prefix = "OUT " .. method .. " " .. shortPath(self) .. "(" .. fmtPack(args) .. ")"
+
+			if method == "InvokeServer" then
+				local results = table.pack(old(self, ...))
+				addLine(prefix .. " -> " .. fmtPack(results))
+				return table.unpack(results, 1, results.n)
+			end
+
+			addLine(prefix)
+			return old(self, ...)
+		end
 	end
 
 	return old(self, ...)
 end
 
 local function installHook()
-	local hookFn = namecallHandler
-	if newcclosure then
-		local ok, wrapped = pcall(newcclosure, namecallHandler)
-		if ok then
-			hookFn = wrapped
-		end
-	end
-
 	if hookmetamethod and getnamecallmethod then
 		local ok = pcall(function()
 			local old
 			old = hookmetamethod(game, "__namecall", function(self, ...)
-				return hookFn(old, self, ...)
+				return handleNamecall(old, self, ...)
 			end)
 		end)
 		if ok then
@@ -531,7 +462,7 @@ local function installHook()
 			end
 			local old = mt.__namecall
 			mt.__namecall = function(self, ...)
-				return hookFn(old, self, ...)
+				return handleNamecall(old, self, ...)
 			end
 			if setreadonly then
 				setreadonly(mt, true)
@@ -545,54 +476,18 @@ local function installHook()
 	return nil
 end
 
-if not env.__remoteLoggerHooked then
-	local method = installHook()
-	if method then
-		env.__remoteLoggerHooked = true
-		addLine("outgoing hook installed via " .. method)
-	else
-		addLine("outgoing hook FAILED — incoming only")
-	end
+local hookMethod = installHook()
+if hookMethod then
+	addLine("outgoing hook installed via " .. hookMethod)
 else
-	addLine("outgoing hook already installed (previous run)")
+	addLine("OUTGOING HOOK FAILED — no hookmetamethod / getrawmetatable")
 end
 
--- ---------- Incoming watchers ----------
-env.__remoteLoggerWatched = env.__remoteLoggerWatched or {}
-
-local function watchRemote(object)
-	if env.__remoteLoggerWatched[object] then
-		return
-	end
-
-	if object:IsA("RemoteEvent") or object:IsA("UnreliableRemoteEvent") then
-		env.__remoteLoggerWatched[object] = true
-		object.OnClientEvent:Connect(function(...)
-			emit("IN Event " .. shortRemote(object) .. "(" .. safeDescribePack(table.pack(...)) .. ")")
-		end)
-	elseif object:IsA("RemoteFunction") then
-		env.__remoteLoggerWatched[object] = true
-		local original = object.OnClientInvoke
-		if original then
-			object.OnClientInvoke = function(...)
-				emit("IN InvokeClient " .. shortRemote(object) .. "(" .. safeDescribePack(table.pack(...)) .. ")")
-				local results = table.pack(original(...))
-				emit("RET InvokeClient " .. shortRemote(object) .. " -> " .. safeDescribePack(results))
-				return table.unpack(results, 1, results.n)
-			end
-		end
-	end
-end
-
-for _, object in ipairs(ReplicatedStorage:GetDescendants()) do
-	pcall(watchRemote, object)
-end
-
-ReplicatedStorage.DescendantAdded:Connect(function(object)
-	pcall(watchRemote, object)
+-- Heartbeat: proves the hook is alive even if no remotes fire
+task.spawn(function()
+	task.wait(5)
+	addLine("heartbeat: " .. namecallCount .. " namecalls observed")
 end)
 
-addLine("logger ready — " .. #ReplicatedStorage:GetDescendants() .. " replicated objects scanned")
-
 gui.Parent = playerGui
-print("[RemoteLogger] ready")
+print("[RLOG] ready")
