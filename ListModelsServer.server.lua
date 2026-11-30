@@ -24,10 +24,7 @@ local COLORS = {
 
 -- Add/remove words here to control what shows up.
 local CAR_KEYWORDS = {
-	"car", "vehicle", "truck", "bus", "van", "suv", "sedan", "coupe", "convertible",
-	"bike", "motorcycle", "motorbike", "scooter", "boat", "ship", "plane", "airplane",
-	"seaplane", "aircraft", "helicopter", "jet", "tank", "trailer", "ambulance", "taxi",
-	"limo", "kart", "atv", "snowmobile", "racecar", "sportscar",
+	"mizora","mt7",
 }
 
 local BUILDING_KEYWORDS = {
