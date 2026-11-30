@@ -342,6 +342,30 @@ intCopyStroke.Thickness = 1
 intCopyStroke.Transparency = 0.5
 intCopyStroke.Parent = intCopyButton
 
+local interactionTeleportButton = Instance.new("TextButton")
+interactionTeleportButton.Name = "InteractionTeleportButton"
+interactionTeleportButton.Text = "Teleport"
+interactionTeleportButton.Position = UDim2.fromOffset(200, 0)
+interactionTeleportButton.Size = UDim2.fromOffset(90, 36)
+interactionTeleportButton.BackgroundColor3 = COLORS.surface
+interactionTeleportButton.BackgroundTransparency = 0.5
+interactionTeleportButton.BorderSizePixel = 0
+interactionTeleportButton.AutoButtonColor = false
+interactionTeleportButton.Font = Enum.Font.GothamBold
+interactionTeleportButton.TextSize = 14
+interactionTeleportButton.TextColor3 = COLORS.muted
+interactionTeleportButton.Parent = interactionsPage
+
+local interactionTeleportCorner = Instance.new("UICorner")
+interactionTeleportCorner.CornerRadius = UDim.new(0, 9)
+interactionTeleportCorner.Parent = interactionTeleportButton
+
+local interactionTeleportStroke = Instance.new("UIStroke")
+interactionTeleportStroke.Color = COLORS.accent
+interactionTeleportStroke.Thickness = 1
+interactionTeleportStroke.Transparency = 0.8
+interactionTeleportStroke.Parent = interactionTeleportButton
+
 -- Interactions page: status + list
 local interactionsStatus = Instance.new("TextLabel")
 interactionsStatus.Text = "Press Rescan to find prompts and click detectors."
@@ -379,6 +403,8 @@ local pickedRows = {}
 local selectedIndex = nil
 
 local interactions = {}
+local interactionRows = {}
+local selectedInteractionIndex = nil
 local interactionsScanned = false
 local activeTab = "picked"
 
@@ -391,6 +417,22 @@ end
 local function setInteractionsStatus(text, color)
 	interactionsStatus.Text = text
 	interactionsStatus.TextColor3 = color or COLORS.muted
+end
+
+local function updatePickButton()
+	if picking then
+		pickButton.Text = "Pick: ON"
+		pickButton.BackgroundColor3 = COLORS.accent
+		pickButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+		pickStroke.Color = COLORS.accent
+		pickStroke.Transparency = 0.1
+	else
+		pickButton.Text = "Pick: OFF"
+		pickButton.BackgroundColor3 = COLORS.surface
+		pickButton.TextColor3 = COLORS.text
+		pickStroke.Color = Color3.fromRGB(80, 80, 94)
+		pickStroke.Transparency = 0.5
+	end
 end
 
 local function stopPicking()
@@ -412,27 +454,19 @@ local function restoreWindow()
 	restoreButton.Visible = false
 end
 
-local function updatePickButton()
-	if picking then
-		pickButton.Text = "Pick: ON"
-		pickButton.BackgroundColor3 = COLORS.accent
-		pickButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-		pickStroke.Color = COLORS.accent
-		pickStroke.Transparency = 0.1
-	else
-		pickButton.Text = "Pick: OFF"
-		pickButton.BackgroundColor3 = COLORS.surface
-		pickButton.TextColor3 = COLORS.text
-		pickStroke.Color = Color3.fromRGB(80, 80, 94)
-		pickStroke.Transparency = 0.5
-	end
-end
-
 local function updateTeleportState()
 	local enabled = selectedIndex ~= nil
 	teleportButton.BackgroundTransparency = enabled and 0 or 0.5
 	teleportButton.TextColor3 = enabled and COLORS.text or COLORS.muted
 	teleportStroke.Transparency = enabled and 0.2 or 0.8
+end
+
+local function updateInteractionTeleportState()
+	local enabled = selectedInteractionIndex ~= nil
+		and interactions[selectedInteractionIndex] ~= nil
+	interactionTeleportButton.BackgroundTransparency = enabled and 0 or 0.5
+	interactionTeleportButton.TextColor3 = enabled and COLORS.text or COLORS.muted
+	interactionTeleportStroke.Transparency = enabled and 0.2 or 0.8
 end
 
 local function getModelFromPart(part)
@@ -468,6 +502,35 @@ local function getTeleportCFrame(instance)
 	end
 
 	return cf + Vector3.new(0, size.Y * 0.5 + 6, 0)
+end
+
+-- Places you near the target, on the side you are currently on, looking at it.
+local function getNearCFrame(instance)
+	local ok, cf, size = pcall(function()
+		return instance:GetBoundingBox()
+	end)
+
+	if not ok or not cf then
+		return nil
+	end
+
+	local basePos = cf.Position
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+
+	local dir = Vector3.new(0, 0, 1)
+	if root then
+		local diff = root.Position - basePos
+		local flat = Vector3.new(diff.X, 0, diff.Z)
+		if flat.Magnitude > 0.1 then
+			dir = flat.Unit
+		end
+	end
+
+	local distance = math.clamp(math.max(size.X, size.Z) * 0.5 + 8, 10, 24)
+	local pos = basePos + dir * distance + Vector3.new(0, 3, 0)
+
+	return CFrame.new(pos, Vector3.new(basePos.X, pos.Y, basePos.Z))
 end
 
 local function moveCharacter(cf)
@@ -612,14 +675,72 @@ local function teleportTo(instance)
 	minimizeWindow()
 end
 
+-- Finds the Model/BasePart an interaction belongs to.
+local function interactionTarget(entry)
+	local instance = entry and entry.instance
+	if not instance or not instance.Parent then
+		return nil
+	end
+
+	local parent = instance.Parent
+	if parent:IsA("Model") or parent:IsA("BasePart") then
+		return parent
+	end
+
+	local ancestor = parent
+	while ancestor and ancestor ~= workspace do
+		if ancestor:IsA("Model") or ancestor:IsA("BasePart") then
+			return ancestor
+		end
+		ancestor = ancestor.Parent
+	end
+
+	return nil
+end
+
+local function teleportToInteraction()
+	local entry = selectedInteractionIndex and interactions[selectedInteractionIndex]
+	if not entry then
+		setInteractionsStatus("Select an interaction first.")
+		return
+	end
+
+	local target = interactionTarget(entry)
+	if not target then
+		setInteractionsStatus("That interaction isn't loaded anymore — press Rescan.")
+		return
+	end
+
+	local cf = getNearCFrame(target)
+	if not cf then
+		setInteractionsStatus("Can't find a position near " .. entry.path .. ".")
+		return
+	end
+
+	if not moveCharacter(cf) then
+		setInteractionsStatus("Your character isn't ready yet — try again.")
+		return
+	end
+
+	setInteractionsStatus("Teleported near " .. entry.path .. ".", COLORS.text)
+	minimizeWindow()
+end
+
 local function refreshInteractions()
 	for _, child in ipairs(interactionsPanel:GetChildren()) do
-		if child:IsA("Frame") or child:IsA("TextLabel") then
+		if child:IsA("TextButton") or child:IsA("TextLabel") or child:IsA("Frame") then
 			child:Destroy()
 		end
 	end
 
+	interactionRows = {}
 	interactionsTab.Text = "Interactions (" .. #interactions .. ")"
+
+	if selectedInteractionIndex and not interactions[selectedInteractionIndex] then
+		selectedInteractionIndex = nil
+	end
+
+	updateInteractionTeleportState()
 
 	if #interactions == 0 then
 		local label = Instance.new("TextLabel")
@@ -636,12 +757,14 @@ local function refreshInteractions()
 	end
 
 	for index, entry in ipairs(interactions) do
-		local row = Instance.new("Frame")
+		local row = Instance.new("TextButton")
 		row.LayoutOrder = index
 		row.Size = UDim2.new(1, 0, 0, 34)
-		row.BackgroundColor3 = COLORS.surface
-		row.BackgroundTransparency = 0.15
+		row.BackgroundColor3 = (index == selectedInteractionIndex) and COLORS.accent or COLORS.surface
+		row.BackgroundTransparency = (index == selectedInteractionIndex) and 0 or 0.15
 		row.BorderSizePixel = 0
+		row.AutoButtonColor = false
+		row.Text = ""
 		row.Parent = interactionsPanel
 
 		local corner = Instance.new("UICorner")
@@ -671,6 +794,41 @@ local function refreshInteractions()
 		pathLabel.TextColor3 = COLORS.text
 		pathLabel.Text = entry.path .. (entry.detail ~= "" and ("  (" .. entry.detail .. ")") or "")
 		pathLabel.Parent = row
+
+		interactionRows[index] = row
+
+		row.MouseEnter:Connect(function()
+			if selectedInteractionIndex ~= index then
+				row.BackgroundColor3 = COLORS.surfaceHover
+				row.BackgroundTransparency = 0
+			end
+		end)
+
+		row.MouseLeave:Connect(function()
+			if selectedInteractionIndex ~= index then
+				row.BackgroundColor3 = COLORS.surface
+				row.BackgroundTransparency = 0.15
+			end
+		end)
+
+		row.MouseButton1Click:Connect(function()
+			selectedInteractionIndex = index
+
+			for i, r in pairs(interactionRows) do
+				if i == index then
+					r.BackgroundColor3 = COLORS.accent
+					r.BackgroundTransparency = 0
+				else
+					r.BackgroundColor3 = COLORS.surface
+					r.BackgroundTransparency = 0.15
+				end
+			end
+
+			updateInteractionTeleportState()
+			setInteractionsStatus(
+				"Selected: " .. entry.kind .. " at " .. entry.path .. " — press Teleport."
+			)
+		end)
 	end
 end
 
@@ -700,6 +858,7 @@ local function scanInteractions()
 				kind = kind,
 				path = path,
 				detail = detail,
+				instance = instance,
 			})
 		end
 	end
@@ -713,6 +872,7 @@ local function scanInteractions()
 
 	interactions = list
 	interactionsScanned = true
+	selectedInteractionIndex = nil
 	refreshInteractions()
 	setInteractionsStatus(#interactions .. " interaction objects found (client-visible).")
 end
@@ -939,6 +1099,16 @@ intCopyButton.MouseLeave:Connect(function()
 	intCopyButton.BackgroundColor3 = COLORS.surface
 end)
 
+interactionTeleportButton.MouseEnter:Connect(function()
+	if selectedInteractionIndex then
+		interactionTeleportButton.BackgroundColor3 = COLORS.surfaceHover
+	end
+end)
+
+interactionTeleportButton.MouseLeave:Connect(function()
+	interactionTeleportButton.BackgroundColor3 = COLORS.surface
+end)
+
 pickedTab.MouseEnter:Connect(function()
 	if activeTab ~= "picked" then
 		pickedTab.BackgroundColor3 = COLORS.surfaceHover
@@ -1005,6 +1175,10 @@ teleportButton.MouseButton1Click:Connect(function()
 	teleportTo(instance)
 end)
 
+interactionTeleportButton.MouseButton1Click:Connect(function()
+	teleportToInteraction()
+end)
+
 clearButton.MouseButton1Click:Connect(function()
 	picked = {}
 	pickedSet = {}
@@ -1054,8 +1228,10 @@ end)
 -- Initial state
 updatePickButton()
 updateTeleportState()
+updateInteractionTeleportState()
 refreshPicked()
 refreshInteractions()
 setTab("picked")
 
 gui.Parent = playerGui
+print("[Picker] ready")
