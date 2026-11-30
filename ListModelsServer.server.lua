@@ -1,17 +1,17 @@
 -- LocalScript
 -- Location: StarterPlayer > StarterPlayerScripts
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
-local WINDOW_WIDTH = 360
-local CLOSED_HEIGHT = 222
-local OPEN_HEIGHT = 388
+local WINDOW_WIDTH = 380
+local WINDOW_HEIGHT = 466
 
 local COLORS = {
 	accent = Color3.fromRGB(90, 120, 255),
+	accentHover = Color3.fromRGB(110, 140, 255),
 	windowTop = Color3.fromRGB(34, 34, 40),
 	windowBottom = Color3.fromRGB(20, 20, 24),
 	text = Color3.fromRGB(240, 240, 245),
@@ -22,74 +22,13 @@ local COLORS = {
 	danger = Color3.fromRGB(220, 60, 60),
 }
 
--- Cars: any model whose name starts with this is included automatically.
-local CAR_PREFIX = "Junkyard_"
-
--- Extra keywords that also count as cars (optional).
-local CAR_KEYWORDS = {
-	"car", "vehicle", "truck", "bus", "van", "suv", "sedan", "coupe", "convertible",
-	"bike", "motorcycle", "motorbike", "scooter", "boat", "ship", "plane", "airplane",
-	"seaplane", "aircraft", "helicopter", "jet", "tank", "trailer", "ambulance", "taxi",
-	"limo", "kart", "atv", "snowmobile", "racecar", "sportscar",
-}
-
-local BUILDING_KEYWORDS = {
-	"building", "house", "home", "shop", "store", "tower", "office", "apartment",
-	"condo", "factory", "warehouse", "garage", "bank", "hotel", "motel", "restaurant",
-	"cafe", "school", "hospital", "church", "chapel", "mall", "market", "museum",
-	"library", "station", "airport", "hangar", "barn", "shed", "cabin", "castle",
-	"fort", "temple", "arena", "stadium", "skyscraper", "diner", "parking", "bridge",
-	"pier", "lighthouse", "gas", "gasstation",
-}
-
--- Matches whole words, so "Car01" matches but "Carpet" doesn't.
-local function matchesKeywords(name, keywords)
-	local lower = name:lower()
-	for _, keyword in ipairs(keywords) do
-		if lower:find("%f[%a]" .. keyword .. "s?%f[%A]") then
-			return true
-		end
-	end
-	return false
-end
-
-local function matchesCategory(name, keywords, prefix)
-	if prefix and name:lower():sub(1, #prefix) == prefix:lower() then
-		return true
-	end
-	return matchesKeywords(name, keywords)
-end
-
--- Skips sub-models when the parent already matches (fewer duplicates).
-local function hasMatchingModelAncestor(model, keywords, prefix)
-	local ancestor = model.Parent
-	while ancestor and ancestor ~= workspace do
-		if ancestor:IsA("Model") and matchesCategory(ancestor.Name, keywords, prefix) then
-			return true
-		end
-		ancestor = ancestor.Parent
-	end
-	return false
-end
-
-local function findModels(keywords, prefix)
-	local found = {}
-	for _, instance in ipairs(workspace:GetDescendants()) do
-		if instance:IsA("Model")
-			and matchesCategory(instance.Name, keywords, prefix)
-			and not hasMatchingModelAncestor(instance, keywords, prefix) then
-			table.insert(found, instance)
-		end
-	end
-	table.sort(found, function(a, b)
-		return a.Name:lower() < b.Name:lower()
-	end)
-	return found
+local function cleanPath(path)
+	return (path:gsub("^Workspace%.", ""))
 end
 
 -- Root GUI
 local gui = Instance.new("ScreenGui")
-gui.Name = "HelloGui"
+gui.Name = "ModelScannerGui"
 gui.ResetOnSpawn = false
 
 -- Window
@@ -97,10 +36,9 @@ local window = Instance.new("Frame")
 window.Name = "Window"
 window.AnchorPoint = Vector2.new(0.5, 0.5)
 window.Position = UDim2.fromScale(0.5, 0.5)
-window.Size = UDim2.fromOffset(WINDOW_WIDTH, CLOSED_HEIGHT)
+window.Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT)
 window.BackgroundColor3 = COLORS.windowBottom
 window.BorderSizePixel = 0
-window.ClipsDescendants = true
 window.Parent = gui
 
 local windowCorner = Instance.new("UICorner")
@@ -120,41 +58,15 @@ windowStroke.Parent = window
 
 -- Title
 local title = Instance.new("TextLabel")
-title.Text = "Hello"
+title.Text = "Model Scanner"
 title.Position = UDim2.fromOffset(18, 14)
-title.Size = UDim2.new(0, 200, 0, 28)
+title.Size = UDim2.new(0, 240, 0, 28)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
-title.TextSize = 26
+title.TextSize = 24
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = COLORS.text
 title.Parent = window
-
--- Copy button
-local copyButton = Instance.new("TextButton")
-copyButton.Name = "CopyButton"
-copyButton.Text = "Copy"
-copyButton.AnchorPoint = Vector2.new(1, 0)
-copyButton.Position = UDim2.new(1, -50, 0, 12)
-copyButton.Size = UDim2.fromOffset(58, 30)
-copyButton.BackgroundColor3 = COLORS.surface
-copyButton.BorderSizePixel = 0
-copyButton.AutoButtonColor = false
-copyButton.Font = Enum.Font.GothamBold
-copyButton.TextSize = 13
-copyButton.TextColor3 = COLORS.text
-copyButton.Visible = false
-copyButton.Parent = window
-
-local copyCorner = Instance.new("UICorner")
-copyCorner.CornerRadius = UDim.new(0, 8)
-copyCorner.Parent = copyButton
-
-local copyStroke = Instance.new("UIStroke")
-copyStroke.Color = Color3.fromRGB(80, 80, 94)
-copyStroke.Thickness = 1
-copyStroke.Transparency = 0.5
-copyStroke.Parent = copyButton
 
 -- Close button
 local closeButton = Instance.new("TextButton")
@@ -176,103 +88,71 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 8)
 closeCorner.Parent = closeButton
 
--- Section labels
-local function createSectionLabel(text, y)
-	local label = Instance.new("TextLabel")
-	label.Text = text
-	label.Position = UDim2.fromOffset(18, y)
-	label.Size = UDim2.new(0, 200, 0, 12)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamMedium
-	label.TextSize = 12
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextColor3 = COLORS.muted
-	label.Parent = window
-	return label
-end
+-- Scan button
+local scanButton = Instance.new("TextButton")
+scanButton.Name = "ScanButton"
+scanButton.Text = "Scan"
+scanButton.Position = UDim2.fromOffset(18, 54)
+scanButton.Size = UDim2.fromOffset(260, 36)
+scanButton.BackgroundColor3 = COLORS.accent
+scanButton.BorderSizePixel = 0
+scanButton.AutoButtonColor = false
+scanButton.Font = Enum.Font.GothamBold
+scanButton.TextSize = 15
+scanButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+scanButton.Parent = window
 
-local playersSection = createSectionLabel("Players", 46)
-local carsSection = createSectionLabel("Cars", 104)
-local buildingsSection = createSectionLabel("Buildings", 162)
+local scanCorner = Instance.new("UICorner")
+scanCorner.CornerRadius = UDim.new(0, 9)
+scanCorner.Parent = scanButton
 
--- Dropdown factory
-local function createDropdown(name, y, placeholder)
-	local button = Instance.new("TextButton")
-	button.Name = name
-	button.Text = ""
-	button.Position = UDim2.fromOffset(18, y)
-	button.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 36)
-	button.BackgroundColor3 = COLORS.surface
-	button.BorderSizePixel = 0
-	button.AutoButtonColor = false
-	button.Parent = window
+-- Copy button
+local copyButton = Instance.new("TextButton")
+copyButton.Name = "CopyButton"
+copyButton.Text = "Copy"
+copyButton.Position = UDim2.fromOffset(286, 54)
+copyButton.Size = UDim2.fromOffset(76, 36)
+copyButton.BackgroundColor3 = COLORS.surface
+copyButton.BorderSizePixel = 0
+copyButton.AutoButtonColor = false
+copyButton.Font = Enum.Font.GothamBold
+copyButton.TextSize = 15
+copyButton.TextColor3 = COLORS.text
+copyButton.Parent = window
 
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 10)
-	corner.Parent = button
+local copyCorner = Instance.new("UICorner")
+copyCorner.CornerRadius = UDim.new(0, 9)
+copyCorner.Parent = copyButton
 
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(80, 80, 94)
-	stroke.Thickness = 1
-	stroke.Transparency = 0.5
-	stroke.Parent = button
+local copyStroke = Instance.new("UIStroke")
+copyStroke.Color = Color3.fromRGB(80, 80, 94)
+copyStroke.Thickness = 1
+copyStroke.Transparency = 0.5
+copyStroke.Parent = copyButton
 
-	local label = Instance.new("TextLabel")
-	label.Name = "SelectedLabel"
-	label.Text = placeholder
-	label.Position = UDim2.fromOffset(14, 0)
-	label.Size = UDim2.new(1, -52, 1, 0)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamMedium
-	label.TextSize = 15
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextTruncate = Enum.TextTruncate.AtEnd
-	label.TextColor3 = COLORS.muted
-	label.Parent = button
+-- Status label
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Text = "Press Scan to load every model in the server."
+statusLabel.Position = UDim2.fromOffset(18, 98)
+statusLabel.Size = UDim2.new(0, WINDOW_WIDTH - 36, 0, 16)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 13
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+statusLabel.TextColor3 = COLORS.muted
+statusLabel.Parent = window
 
-	local chevron = Instance.new("TextLabel")
-	chevron.Name = "Chevron"
-	chevron.Text = "▼"
-	chevron.AnchorPoint = Vector2.new(1, 0.5)
-	chevron.Position = UDim2.new(1, -12, 0.5, 0)
-	chevron.Size = UDim2.fromOffset(20, 20)
-	chevron.BackgroundTransparency = 1
-	chevron.Font = Enum.Font.GothamBold
-	chevron.TextSize = 11
-	chevron.TextColor3 = COLORS.muted
-	chevron.Parent = button
-
-	button.MouseEnter:Connect(function()
-		button.BackgroundColor3 = COLORS.surfaceHover
-	end)
-
-	button.MouseLeave:Connect(function()
-		button.BackgroundColor3 = COLORS.surface
-	end)
-
-	return button, label, chevron, stroke
-end
-
-local playersButton, playersSelectedLabel, playersChevron, playersStroke =
-	createDropdown("PlayersDropdown", 62, "Select a player…")
-
-local carsButton, carsSelectedLabel, carsChevron, carsStroke =
-	createDropdown("CarsDropdown", 120, "Select a car…")
-
-local buildingsButton, buildingsSelectedLabel, buildingsChevron, buildingsStroke =
-	createDropdown("BuildingsDropdown", 178, "Select a building…")
-
--- Shared list panel
+-- List panel
 local panel = Instance.new("ScrollingFrame")
 panel.Name = "Panel"
-panel.Position = UDim2.fromOffset(18, 222)
-panel.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 150)
+panel.Position = UDim2.fromOffset(18, 120)
+panel.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 330)
 panel.BackgroundColor3 = COLORS.list
 panel.BorderSizePixel = 0
 panel.ScrollBarThickness = 4
 panel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
 panel.CanvasSize = UDim2.new()
-panel.Visible = false
 panel.Parent = window
 
 local panelCorner = Instance.new("UICorner")
@@ -296,211 +176,85 @@ panelLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 end)
 
 -- State
-local selectedPlayer = nil
-local selectedCar = nil
-local selectedBuilding = nil
-local activeCategory = nil
-local isOpen = false
-local sizeTween = nil
-local rowOrder = 0
-local currentItems = {}
+local scanned = {}
+local scanBusy = false
+local buildToken = 0
 
-local function setButtonActive(stroke, active)
-	if active then
-		stroke.Color = COLORS.accent
-		stroke.Transparency = 0.1
-	else
-		stroke.Color = Color3.fromRGB(80, 80, 94)
-		stroke.Transparency = 0.5
-	end
-end
-
-local function closePanel()
-	if not isOpen then
-		return
-	end
-
-	isOpen = false
-	activeCategory = nil
-	panel.Visible = false
-	copyButton.Visible = false
-
-	playersChevron.Text = "▼"
-	carsChevron.Text = "▼"
-	buildingsChevron.Text = "▼"
-	playersChevron.TextColor3 = COLORS.muted
-	carsChevron.TextColor3 = COLORS.muted
-	buildingsChevron.TextColor3 = COLORS.muted
-	setButtonActive(playersStroke, false)
-	setButtonActive(carsStroke, false)
-	setButtonActive(buildingsStroke, false)
-
-	if sizeTween then
-		sizeTween:Cancel()
-	end
-	sizeTween = TweenService:Create(
-		window,
-		TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ Size = UDim2.fromOffset(WINDOW_WIDTH, CLOSED_HEIGHT) }
-	)
-	sizeTween:Play()
-end
-
-local function addEmptyRow(text)
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(1, 0, 0, 34)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.Gotham
-	label.TextSize = 14
-	label.TextColor3 = COLORS.muted
-	label.Text = text
-	label.Parent = panel
-end
-
-local function addRow(text, isSelected, onClick)
-	rowOrder = rowOrder + 1
-
-	local row = Instance.new("TextButton")
-	row.LayoutOrder = rowOrder
-	row.Size = UDim2.new(1, 0, 0, 34)
-	row.BackgroundColor3 = isSelected and COLORS.accent or COLORS.surface
-	row.BackgroundTransparency = isSelected and 0 or 0.15
-	row.BorderSizePixel = 0
-	row.AutoButtonColor = false
-	row.Font = Enum.Font.Gotham
-	row.TextSize = 15
-	row.TextColor3 = COLORS.text
-	row.TextXAlignment = Enum.TextXAlignment.Left
-	row.TextTruncate = Enum.TextTruncate.AtEnd
-	row.Text = text
-	row.Parent = panel
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 8)
-	corner.Parent = row
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0, 12)
-	padding.PaddingRight = UDim.new(0, 12)
-	padding.Parent = row
-
-	row.MouseEnter:Connect(function()
-		if not isSelected then
-			row.BackgroundColor3 = COLORS.surfaceHover
-			row.BackgroundTransparency = 0
-		end
-	end)
-
-	row.MouseLeave:Connect(function()
-		if not isSelected then
-			row.BackgroundColor3 = COLORS.surface
-			row.BackgroundTransparency = 0.15
-		end
-	end)
-
-	row.MouseButton1Click:Connect(function()
-		onClick()
-		closePanel()
-	end)
-end
-
-local function refreshPanel()
+-- Functions
+local function clearRows()
+	buildToken = buildToken + 1
 	for _, child in ipairs(panel:GetChildren()) do
 		if child:IsA("TextButton") or child:IsA("TextLabel") then
 			child:Destroy()
 		end
 	end
+end
 
-	rowOrder = 0
-	currentItems = {}
+local function showEmpty(text)
+	clearRows()
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 0, 80)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.Gotham
+	label.TextSize = 14
+	label.TextColor3 = COLORS.muted
+	label.TextWrapped = true
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.Text = text
+	label.Parent = panel
+end
 
-	if activeCategory == "players" then
-		local players = Players:GetPlayers()
-		table.sort(players, function(a, b)
-			return a.Name:lower() < b.Name:lower()
+local function buildRows(items)
+	clearRows()
+	local token = buildToken
+	local order = 0
+
+	for index, text in ipairs(items) do
+		if token ~= buildToken then
+			return
+		end
+
+		order = order + 1
+		local row = Instance.new("TextButton")
+		row.LayoutOrder = order
+		row.Size = UDim2.new(1, 0, 0, 34)
+		row.BackgroundColor3 = COLORS.surface
+		row.BackgroundTransparency = 0.15
+		row.BorderSizePixel = 0
+		row.AutoButtonColor = false
+		row.Font = Enum.Font.Gotham
+		row.TextSize = 14
+		row.TextColor3 = COLORS.text
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.TextTruncate = Enum.TextTruncate.AtEnd
+		row.Text = text
+		row.Parent = panel
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = row
+
+		local padding = Instance.new("UIPadding")
+		padding.PaddingLeft = UDim.new(0, 12)
+		padding.PaddingRight = UDim.new(0, 12)
+		padding.Parent = row
+
+		row.MouseEnter:Connect(function()
+			row.BackgroundColor3 = COLORS.surfaceHover
+			row.BackgroundTransparency = 0
 		end)
-		playersSection.Text = "Players (" .. #players .. ")"
 
-		for _, plr in ipairs(players) do
-			local text = plr.DisplayName .. (plr == player and "  (you)" or "")
-			table.insert(currentItems, text)
-			addRow(text, plr == selectedPlayer, function()
-				selectedPlayer = plr
-				playersSelectedLabel.Text = text
-				playersSelectedLabel.TextColor3 = COLORS.text
-			end)
-		end
-	elseif activeCategory == "cars" then
-		local cars = findModels(CAR_KEYWORDS, CAR_PREFIX)
-		carsSection.Text = "Cars (" .. #cars .. ")"
+		row.MouseLeave:Connect(function()
+			row.BackgroundColor3 = COLORS.surface
+			row.BackgroundTransparency = 0.15
+		end)
 
-		if #cars == 0 then
-			addEmptyRow("No cars found — check the prefix/keyword list.")
-		end
-
-		for _, model in ipairs(cars) do
-			table.insert(currentItems, model.Name)
-			addRow(model.Name, model == selectedCar, function()
-				selectedCar = model
-				carsSelectedLabel.Text = model.Name
-				carsSelectedLabel.TextColor3 = COLORS.text
-			end)
-		end
-	elseif activeCategory == "buildings" then
-		local buildings = findModels(BUILDING_KEYWORDS)
-		buildingsSection.Text = "Buildings (" .. #buildings .. ")"
-
-		if #buildings == 0 then
-			addEmptyRow("No buildings found — check the keyword list.")
-		end
-
-		for _, model in ipairs(buildings) do
-			table.insert(currentItems, model.Name)
-			addRow(model.Name, model == selectedBuilding, function()
-				selectedBuilding = model
-				buildingsSelectedLabel.Text = model.Name
-				buildingsSelectedLabel.TextColor3 = COLORS.text
-			end)
+		if index % 40 == 0 then
+			task.wait()
 		end
 	end
 end
 
-local function toggleCategory(category)
-	if isOpen and activeCategory == category then
-		closePanel()
-		return
-	end
-
-	activeCategory = category
-	panel.Visible = true
-	copyButton.Visible = true
-	refreshPanel()
-
-	playersChevron.Text = (category == "players") and "▲" or "▼"
-	carsChevron.Text = (category == "cars") and "▲" or "▼"
-	buildingsChevron.Text = (category == "buildings") and "▲" or "▼"
-	playersChevron.TextColor3 = (category == "players") and COLORS.accent or COLORS.muted
-	carsChevron.TextColor3 = (category == "cars") and COLORS.accent or COLORS.muted
-	buildingsChevron.TextColor3 = (category == "buildings") and COLORS.accent or COLORS.muted
-	setButtonActive(playersStroke, category == "players")
-	setButtonActive(carsStroke, category == "cars")
-	setButtonActive(buildingsStroke, category == "buildings")
-
-	if not isOpen then
-		isOpen = true
-		if sizeTween then
-			sizeTween:Cancel()
-		end
-		sizeTween = TweenService:Create(
-			window,
-			TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-			{ Size = UDim2.fromOffset(WINDOW_WIDTH, OPEN_HEIGHT) }
-		)
-		sizeTween:Play()
-	end
-end
-
--- Fallback when setclipboard isn't available
 local function showTextOverlay(text)
 	local overlay = Instance.new("Frame")
 	overlay.Name = "CopyOverlay"
@@ -567,7 +321,78 @@ local function showTextOverlay(text)
 	end)
 end
 
--- Copy behavior
+local function doScan()
+	if scanBusy then
+		return
+	end
+
+	scanBusy = true
+	scanButton.Text = "Scanning…"
+	statusLabel.Text = "Scanning the server…"
+	statusLabel.TextColor3 = COLORS.muted
+
+	local remote = ReplicatedStorage:FindFirstChild("MapScanRequest")
+	local result = nil
+	local source = nil
+
+	if remote and remote:IsA("RemoteFunction") then
+		local ok, data = pcall(function()
+			return remote:InvokeServer()
+		end)
+
+		if ok and type(data) == "table" then
+			result = data
+			source = "server"
+		end
+	end
+
+	if not result then
+		local paths = {}
+		for _, instance in ipairs(workspace:GetDescendants()) do
+			if instance:IsA("Model") then
+				table.insert(paths, instance:GetFullName())
+			end
+		end
+		result = paths
+		source = "local"
+	end
+
+	local cleaned = {}
+	for _, path in ipairs(result) do
+		if type(path) == "string" then
+			table.insert(cleaned, cleanPath(path))
+		end
+	end
+	table.sort(cleaned)
+
+	scanned = cleaned
+	scanBusy = false
+	scanButton.Text = "Scan"
+
+	if #scanned == 0 then
+		statusLabel.Text = "No models found."
+		showEmpty("No models found.")
+		return
+	end
+
+	if source == "server" then
+		statusLabel.Text = #scanned .. " models from the server — press Copy."
+	else
+		statusLabel.Text = #scanned .. " models (local only) — add the server Script for the full map."
+	end
+
+	buildRows(scanned)
+end
+
+-- Hover styles
+scanButton.MouseEnter:Connect(function()
+	scanButton.BackgroundColor3 = COLORS.accentHover
+end)
+
+scanButton.MouseLeave:Connect(function()
+	scanButton.BackgroundColor3 = COLORS.accent
+end)
+
 copyButton.MouseEnter:Connect(function()
 	copyButton.BackgroundColor3 = COLORS.surfaceHover
 end)
@@ -576,27 +401,6 @@ copyButton.MouseLeave:Connect(function()
 	copyButton.BackgroundColor3 = COLORS.surface
 end)
 
-copyButton.MouseButton1Click:Connect(function()
-	local text = table.concat(currentItems, "\n")
-	if text == "" then
-		return
-	end
-
-	local success = pcall(function()
-		setclipboard(text)
-	end)
-
-	if success then
-		copyButton.Text = "Copied"
-		task.delay(1.2, function()
-			copyButton.Text = "Copy"
-		end)
-	else
-		showTextOverlay(text)
-	end
-end)
-
--- Hover styling for close button
 closeButton.MouseEnter:Connect(function()
 	closeButton.BackgroundColor3 = COLORS.danger
 	closeButton.BackgroundTransparency = 0
@@ -610,16 +414,26 @@ closeButton.MouseLeave:Connect(function()
 end)
 
 -- Events
-playersButton.MouseButton1Click:Connect(function()
-	toggleCategory("players")
-end)
+scanButton.MouseButton1Click:Connect(doScan)
 
-carsButton.MouseButton1Click:Connect(function()
-	toggleCategory("cars")
-end)
+copyButton.MouseButton1Click:Connect(function()
+	if #scanned == 0 then
+		return
+	end
 
-buildingsButton.MouseButton1Click:Connect(function()
-	toggleCategory("buildings")
+	local text = table.concat(scanned, "\n")
+	local ok = pcall(function()
+		setclipboard(text)
+	end)
+
+	if ok then
+		copyButton.Text = "Copied"
+		task.delay(1.2, function()
+			copyButton.Text = "Copy"
+		end)
+	else
+		showTextOverlay(text)
+	end
 end)
 
 closeButton.MouseButton1Click:Connect(function()
@@ -627,33 +441,7 @@ closeButton.MouseButton1Click:Connect(function()
 	script:Disable()
 end)
 
-Players.PlayerAdded:Connect(function()
-	playersSection.Text = "Players (" .. #Players:GetPlayers() .. ")"
-	if activeCategory == "players" then
-		refreshPanel()
-	end
-end)
-
-Players.ChildRemoved:Connect(function(child)
-	if not child:IsA("Player") then
-		return
-	end
-
-	if child == selectedPlayer then
-		selectedPlayer = nil
-		playersSelectedLabel.Text = "Select a player…"
-		playersSelectedLabel.TextColor3 = COLORS.muted
-	end
-
-	playersSection.Text = "Players (" .. #Players:GetPlayers() .. ")"
-	if activeCategory == "players" then
-		refreshPanel()
-	end
-end)
-
--- Initial counts
-playersSection.Text = "Players (" .. #Players:GetPlayers() .. ")"
-carsSection.Text = "Cars (" .. #findModels(CAR_KEYWORDS, CAR_PREFIX) .. ")"
-buildingsSection.Text = "Buildings (" .. #findModels(BUILDING_KEYWORDS) .. ")"
-
+-- Initial state
+statusLabel.Text = "Press Scan to load every model in the server."
+showEmpty("Nothing here yet.\nPress Scan to load the whole server.")
 gui.Parent = playerGui
