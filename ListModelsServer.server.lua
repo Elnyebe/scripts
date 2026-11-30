@@ -1,5 +1,5 @@
--- Universal Trace v3 · Quiet / Pause
-print("[Trace] loading v3 quiet")
+-- Universal Trace v4 · Safe Boot / Quiet / Pause
+print("[Trace] loading v4 safe")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -26,6 +26,12 @@ end
 
 local function unpackPack(a, from)
 	return luaUnpack(a, from or 1, a.n)
+end
+
+local function clamp(v, lo, hi)
+	if v < lo then return lo end
+	if v > hi then return hi end
+	return v
 end
 
 local getgenvFn = getgenv or function() return _G end
@@ -384,6 +390,10 @@ win.BackgroundColor3 = C.bg
 win.BorderSizePixel = 0
 win.Active = true
 win.Parent = gui
+
+-- parent early so the GUI shows even if a later hook/module section errors
+gui.Parent = playerGui
+
 Instance.new("UICorner", win).CornerRadius = UDim.new(0, 12)
 
 local grad = Instance.new("UIGradient", win)
@@ -411,7 +421,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "UNIVERSAL TRACE v3"
+title.Text = "UNIVERSAL TRACE v4"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(150, 34)
 title.BackgroundTransparency = 1
@@ -422,7 +432,7 @@ title.TextColor3 = C.text
 title.Parent = head
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Text = "start"
+statusLabel.Text = "starting"
 statusLabel.Position = UDim2.fromOffset(170, 0)
 statusLabel.Size = UDim2.new(1, -400, 1, 0)
 statusLabel.BackgroundTransparency = 1
@@ -463,6 +473,16 @@ local function button(text, parent, x, y, w, h, color)
 	return b
 end
 
+local function safe(name, fn)
+	local ok, err = pcall(fn)
+	if not ok then
+		local msg = "INIT ERR " .. name .. ": " .. tostring(err)
+		emit("DATA", msg)
+		setStatus(msg, C.bad)
+	end
+	return ok
+end
+
 local pauseBtn = button("PAUSE", head, W - 180, 6, 62, 22, Color3.fromRGB(80, 80, 96))
 pauseBtn.MouseButton1Click:Connect(function()
 	S.paused = not S.paused
@@ -474,9 +494,6 @@ end)
 local clearBtn = button("CLEAR", head, W - 112, 6, 44, 22, C.surface)
 clearBtn.MouseButton1Click:Connect(function()
 	clearLogs()
-	if pauseBtn.Parent then
-		pauseBtn.Text = S.paused and "RESUME" or "PAUSE"
-	end
 	setStatus("logs cleared", C.muted)
 end)
 
@@ -552,9 +569,9 @@ local function makeLogView(tab, filter)
 	textBox.TextXAlignment = Enum.TextXAlignment.Left
 	textBox.TextYAlignment = Enum.TextYAlignment.Top
 	textBox.TextWrapped = true
-	textBox.MultiLine = true
-	textBox.ReadOnly = true
-	textBox.ClearTextOnFocus = false
+	pcall(function() textBox.MultiLine = true end)
+	pcall(function() textBox.ReadOnly = true end)
+	pcall(function() textBox.ClearTextOnFocus = false end)
 	textBox.TextColor3 = C.text
 	textBox.Text = "(empty)"
 	textBox.Parent = scroll
@@ -581,7 +598,7 @@ local function makeLogView(tab, filter)
 		local b = button("P" .. i, tab, 130 + (i - 1) * 62, H - 76, 56, 26, C.surface)
 		b.MouseButton1Click:Connect(function()
 			local text = table.concat(view.lines, "\n")
-			local n = math.clamp(math.ceil(#text / 3000), 1, 4)
+			local n = clamp(math.ceil(#text / 3000), 1, 4)
 			local per = math.ceil(#text / n)
 
 			if #text == 0 then
@@ -635,11 +652,7 @@ end
 button("Copy FOCUS", toolTab, 170, 48, 140, 28, C.accent).MouseButton1Click:Connect(function()
 	local text = table.concat(focusLines(), "\n")
 	local done = clip(text)
-	if done then
-		setStatus("FOCUS copied", C.ok)
-	else
-		setStatus("clipboard blocked", C.bad)
-	end
+	setStatus(done and "FOCUS copied" or "clipboard blocked", done and C.ok or C.bad)
 end)
 
 local function dump(name, value)
@@ -806,12 +819,14 @@ local wrapTargets = {
 	{ "Types.Directory", function() return reqPath(TypesRoot, "Directory") end },
 }
 
-for _, target in ipairs(wrapTargets) do
-	local ok, m = pcall(target[2])
-	if ok and type(m) == "table" then
-		wrapModuleTable(m, target[1], 0, {})
+safe("module wraps", function()
+	for _, target in ipairs(wrapTargets) do
+		local ok, m = pcall(target[2])
+		if ok and type(m) == "table" then
+			wrapModuleTable(m, target[1], 0, {})
+		end
 	end
-end
+end)
 
 -- ================= remote hooks =================
 
@@ -960,11 +975,12 @@ local function wrapGlobal(name)
 	end
 end
 
-wrapGlobal("firetouchinterest")
-wrapGlobal("fireproximityprompt")
-wrapGlobal("fireclickdetector")
-
-installHooks()
+safe("hooks", function()
+	wrapGlobal("firetouchinterest")
+	wrapGlobal("fireproximityprompt")
+	wrapGlobal("fireclickdetector")
+	installHooks()
+end)
 
 -- ================= client event listeners + world watchers =================
 
@@ -1068,17 +1084,18 @@ local function watchObject(inst)
 	if inst.ClassName:find("Value$") then addProp(props, "Value") end
 
 	for _, p in ipairs(props) do
-		if propConn[inst] and propConn[inst][p] then continue end
-
-		local ok, c = pcall(function()
-			return inst:GetPropertyChangedSignal(p):Connect(function()
-				local okGet, v = pcall(function() return inst[p] end)
-				logCat("WORLD", "PROP " .. pathOf(inst) .. "." .. p .. " = "
-					.. fmtVal(okGet and v or "<error>", 0, nil, 2, 14))
+		local already = propConn[inst] and propConn[inst][p]
+		if not already then
+			local ok, c = pcall(function()
+				return inst:GetPropertyChangedSignal(p):Connect(function()
+					local okGet, v = pcall(function() return inst[p] end)
+					logCat("WORLD", "PROP " .. pathOf(inst) .. "." .. p .. " = "
+						.. fmtVal(okGet and v or "<error>", 0, nil, 2, 14))
+				end)
 			end)
-		end)
 
-		if ok then addWatchedConn(inst, p, c) end
+			if ok then addWatchedConn(inst, p, c) end
+		end
 	end
 
 	local okAttrs, attrs = pcall(function() return inst:GetAttributes() end)
@@ -1119,39 +1136,41 @@ end
 
 local roots = { WS, RS, player }
 
-for _, root in ipairs(roots) do
-	if root then
-		watchObject(root)
+safe("watchers", function()
+	for _, root in ipairs(roots) do
+		if root then
+			watchObject(root)
 
-		local addedConn = root.DescendantAdded:Connect(function(inst)
-			if isSelf(inst) then return end
-			listenEvent(inst)
+			local addedConn = root.DescendantAdded:Connect(function(inst)
+				if isSelf(inst) then return end
+				listenEvent(inst)
 
-			if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
-				logCat("WORLD", "+ " .. pathOf(inst) .. " [" .. inst.ClassName .. "]")
+				if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
+					logCat("WORLD", "+ " .. pathOf(inst) .. " [" .. inst.ClassName .. "]")
+				end
+
+				if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
+					watchObject(inst)
+				end
+			end)
+
+			local removingConn = root.DescendantRemoving:Connect(function(inst)
+				if isSelf(inst) then return end
+				if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
+					logCat("WORLD", "- " .. pathOf(inst) .. " [" .. inst.ClassName .. "]")
+				end
+			end)
+
+			S.conns[#S.conns + 1] = addedConn
+			S.conns[#S.conns + 1] = removingConn
+
+			for _, d in ipairs(root:GetDescendants()) do
+				listenEvent(d)
+				if cfg.WORLD and isInteresting(d) then watchObject(d) end
 			end
-
-			if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
-				watchObject(inst)
-			end
-		end)
-
-		local removingConn = root.DescendantRemoving:Connect(function(inst)
-			if isSelf(inst) then return end
-			if cfg.WORLD and (cfg.WORLD_ALL or isInteresting(inst)) then
-				logCat("WORLD", "- " .. pathOf(inst) .. " [" .. inst.ClassName .. "]")
-			end
-		end)
-
-		S.conns[#S.conns + 1] = addedConn
-		S.conns[#S.conns + 1] = removingConn
-
-		for _, d in ipairs(root:GetDescendants()) do
-			listenEvent(d)
-			if cfg.WORLD and isInteresting(d) then watchObject(d) end
 		end
 	end
-end
+end)
 
 -- ================= data diff =================
 
@@ -1207,7 +1226,7 @@ local function dataSnapshot()
 	end
 
 	local inv = arrItems(field(d, "Inventory", nil), 80)
-	out[#out + 1] = "inventory=" .. #out
+	out[#out + 1] = "inventory=" .. #inv
 
 	return out
 end
@@ -1248,7 +1267,7 @@ end
 task.spawn(function()
 	while not gui.Parent do task.wait() end
 
-	emit("DATA", "quiet trace ready")
+	emit("DATA", "safe trace ready")
 	emit("DATA", "WORLD off · module calls filtered · data diff only")
 	emit("DATA", "run the downloaded script now")
 
