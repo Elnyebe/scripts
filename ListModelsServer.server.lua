@@ -1,5 +1,5 @@
--- Job Loop v19 - exact remote flow
-print("[JobLoop] loading v19")
+-- Job Loop v18 · crash fix + complete gating
+print("[JobLoop] loading v18")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -37,7 +37,7 @@ local RF = Rem and Rem:FindFirstChild("Functions")
 local RE = Rem and Rem:FindFirstChild("Events")
 
 local DIRECT_BUY = true
-local FACTORS = { "Wear", "Rust", "Charge" }
+local FACTORS = { "Rust", "Wear", "Charge" }
 local LANES = { Rust = 3, Wear = 3, Charge = 3 }
 local PART_MAX_TRIES = 24
 local SUPPLY_RETRY = 8
@@ -179,19 +179,6 @@ local function getTasks(job)
 	return arrItems(field(job, "Tasks", nil), 64)
 end
 
-local function vehicleIdOf(j)
-	local v = field(j, "Vehicle", nil)
-	if type(v) == "table" then
-		return field(v, "Id", nil) or field(v, "Name", nil) or field(v, "DisplayName", nil)
-	end
-	if typeof and typeof(v) == "Instance" then
-		local ok, n = pcall(function() return v.Name end)
-		if ok then return n end
-	end
-	if v ~= nil then return tostring(v) end
-	return nil
-end
-
 -- ================= item helpers =================
 local CAT_ALIAS = {
 	Engine = "Block", EngineBlock = "Block", Motor = "Block",
@@ -302,17 +289,6 @@ local function addEngineTable(set, primary, v)
 	return primary
 end
 
-local function engineIdFromMutatingCall(fn, arg)
-	local probe = arg or {}
-	local ok, ret = pcall(fn, probe)
-	if ok and typeof(ret) == "string" and ret ~= "" then return ret end
-	for _, k in ipairs({ "EngineId", "Engine", "EngineDirId", "Id", "Name" }) do
-		local okGet, v = pcall(function() return probe[k] end)
-		if okGet and typeof(v) == "string" and v ~= "" then return v end
-	end
-	return nil
-end
-
 local function engineSetPrimaryOfItem(item)
 	local set, primary = {}, nil
 	if type(item) ~= "table" then return set, primary end
@@ -335,9 +311,6 @@ local function engineSetPrimaryOfItem(item)
 		if type(CarPartCmds.GetEngineId) == "function" then
 			local ok, id = pcall(CarPartCmds.GetEngineId, item)
 			primary = addEngineValue(set, primary, ok and id or nil)
-			if not primary then
-				primary = addEngineValue(set, primary, engineIdFromMutatingCall(CarPartCmds.GetEngineId, {}))
-			end
 		end
 		if type(CarPartCmds.GetDirectoryEntry) == "function" then
 			local ok, entry = pcall(CarPartCmds.GetDirectoryEntry, item)
@@ -451,21 +424,14 @@ local function jobEngineId(job)
 	local v = field(job, "Vehicle", nil)
 	if type(v) ~= "table" then return nil end
 	local md = field(v, "Metadata", nil)
-	if type(md) == "table" then
-		local lo = field(md, "Loadout", nil)
-		if type(lo) == "table" then
-			local e = field(lo, "EngineId", nil)
-			if typeof(e) == "string" and e ~= "" then return e end
-		end
-		local e = field(md, "EngineId", nil) or field(md, "Engine", nil)
+	if type(md) ~= "table" then return nil end
+	local lo = field(md, "Loadout", nil)
+	if type(lo) == "table" then
+		local e = field(lo, "EngineId", nil)
 		if typeof(e) == "string" and e ~= "" then return e end
 	end
-
-	if CarPartCmds and type(CarPartCmds.GetEngineId) == "function" then
-		local e = engineIdFromMutatingCall(CarPartCmds.GetEngineId, {})
-		if e then return e end
-	end
-
+	local e = field(md, "EngineId", nil) or field(md, "Engine", nil)
+	if typeof(e) == "string" and e ~= "" then return e end
 	return nil
 end
 
@@ -476,11 +442,7 @@ local function missingParts(job)
 	if type(v) ~= "table" then return {} end
 	local id = field(v, "Id", nil)
 	if missCache.id == id and os.clock() - missCache.at < 0.8 then return missCache.list end
-
-	local md = field(v, "Metadata", nil)
-	if type(md) ~= "table" then md = {} end
-
-	local ok, m = pcall(CarAssembly.GetMissing, id, md)
+	local ok, m = pcall(CarAssembly.GetMissing, id, field(v, "Metadata", nil))
 	local list = (ok and type(m) == "table") and arrItems(m, 32) or {}
 	missCache.id, missCache.at, missCache.list = id, os.clock(), list
 	return list
@@ -505,22 +467,9 @@ end
 
 -- ================= world =================
 local carCache = { id = nil, car = nil, at = 0 }
-local function findJobCar(jobId, job)
+local function findJobCar(jobId)
 	if carCache.id == jobId and carCache.car and carCache.car.Parent
 		and os.clock() - carCache.at < 2 then return carCache.car end
-
-	local vid = job and vehicleIdOf(job) or nil
-	if vid then
-		local root = WS:FindFirstChild("__PLAYERCARS")
-		if root then
-			local car = root:FindFirstChild(vid)
-			if car and car:IsA("Model") then
-				carCache.id, carCache.car, carCache.at = jobId, car, os.clock()
-				return car
-			end
-		end
-	end
-
 	local found = nil
 	for _, m in ipairs(CS:GetTagged("CustomerJobCar")) do
 		if m:IsA("Model") and m:GetAttribute("CustomerJobId") == jobId then found = m break end
@@ -551,8 +500,7 @@ local MACHINE_KEYS = { Rust = { "clean" }, Wear = { "polish" }, Charge = { "char
 
 local machineCache = { at = 0, by = {} }
 local function machinesByFactor()
-	if machineCache.by.Rust and machineCache.by.Wear and machineCache.by.Charge
-		and os.clock() - machineCache.at < 10 then return machineCache.by end
+	if machineCache.by.Rust and os.clock() - machineCache.at < 10 then return machineCache.by end
 	local list = machineModels()
 	local by = {}
 	for _, factor in ipairs(FACTORS) do
@@ -865,7 +813,7 @@ local function repairLanes(live)
 	for _, factor in ipairs(FACTORS) do
 		local machine = machines[factor]
 		if not machine then
-			if #q[factor] > 0 then log("no machine for " .. factor .. " - dropped " .. #q[factor]) end
+			if #q[factor] > 0 then log("no machine for " .. factor .. " · dropped " .. #q[factor]) end
 			q[factor] = {}
 		else
 			local slots = math.min(LANES[factor] or 3, 3)
@@ -897,7 +845,7 @@ local function repairLanes(live)
 									if needsFactor(e, factor) and att[factor] >= 3 then
 										setSkipped(e.inst, factor)
 										log("repair stalled " .. e.cat .. "/" .. factor
-											.. " after " .. att[factor] .. " rounds - skip factor")
+											.. " after " .. att[factor] .. " rounds → skip factor")
 									end
 								else
 									log("dock failed " .. e.cat .. "/" .. factor)
@@ -941,14 +889,14 @@ local function removeRank(cat)
 end
 
 local detachEngine = {
-	function(car, p) return call("DetachEnginePart", p) end,
 	function(car, p) return call("DetachEnginePart", car, p, nil) end,
 	function(car, p) return call("DetachEnginePart", car, p) end,
+	function(car, p) return call("DetachEnginePart", p) end,
 }
 local detachChassis = {
-	function(car, p) return call("DetachChassisPart", p) end,
 	function(car, p) return call("DetachChassisPart", car, p, nil) end,
 	function(car, p) return call("DetachChassisPart", car, p) end,
+	function(car, p) return call("DetachChassisPart", p) end,
 }
 local detachIdx = { engine = 1, chassis = 1 }
 
@@ -997,7 +945,7 @@ local function install(car, part, cat, engineId)
 				if not engineId or instScore > 0 then
 					installIdx[key] = i
 					epCache.at, looseCache.at, missCache.at = 0, 0, 0
-					log(("installed %s%s"):format(cat, engineId and (" - " .. tostring(instEng or "?")) or ""))
+					log(("installed %s%s"):format(cat, engineId and (" · " .. tostring(instEng or "?")) or ""))
 					return true
 				end
 			end
@@ -1014,7 +962,7 @@ local function removeIncompatible(car, job)
 	for _, p in ipairs(engineParts(car)) do
 		local score, eng = entryEngineScore(p, engineId)
 		if score == 0 then
-			log(("wrong engine installed: %s %s - detach"):format(p.cat, tostring(eng or "?")))
+			log(("wrong engine installed: %s %s → detach"):format(p.cat, tostring(eng or "?")))
 			if detach(car, p.inst, p.cat) then n = n + 1 end
 		end
 	end
@@ -1042,7 +990,7 @@ local function recoverPart(cat, job)
 		end
 	end
 	if not best then return false end
-	log(("inventory - world %s %s dmg %d eng %s"):format(
+	log(("inventory → world %s %s dmg %d eng %s"):format(
 		cat, best.uuid:sub(1, 8), best.dmg, tostring(best.primary or "?")))
 	local ok, res = call("WithdrawPart", best.uuid)
 	invalidateInventory()
@@ -1082,10 +1030,10 @@ local function storePart(inst)
 		invalidateLoose()
 		if not looseStillThere(inst) then
 			invalidateInventory()
-			log("  stored via " .. s.name .. " - " .. tostring(res))
+			log("  stored via " .. s.name .. " → " .. tostring(res))
 			return true
 		end
-		log("  " .. s.name .. " - " .. tostring(ok) .. " " .. tostring(res))
+		log("  " .. s.name .. " → " .. tostring(ok) .. " " .. tostring(res))
 	end
 	log("  store failed")
 	return false
@@ -1112,7 +1060,7 @@ local function openIfBox()
 	if openedBoxes[id] then return false end
 	openedBoxes[id] = true
 	local ok = call("OpenPartDelivery", id)
-	log(("open delivery %s - %s"):format(tostring(id), tostring(ok)))
+	log(("open delivery %s → %s"):format(tostring(id), tostring(ok)))
 	invalidateInventory()
 	invalidateLoose()
 	missCache.at = 0
@@ -1206,7 +1154,7 @@ local function buyDirect(cat, job)
 	for _, sku in ipairs(skus) do
 		for i, fn in ipairs(shapes) do
 			local ok, res = fn(sku)
-			log(("buy %s %s - %s %s"):format(cat, sku:sub(1, 32), tostring(ok), tostring(res)))
+			log(("buy %s %s → %s %s"):format(cat, sku:sub(1, 32), tostring(ok), tostring(res)))
 			openIfBox()
 
 			local got = false
@@ -1220,7 +1168,7 @@ local function buyDirect(cat, job)
 				invalidateInventory()
 				invalidateLoose()
 				missCache.at = 0
-				log(("buy %s %s - ok (shape %d)"):format(cat, sku:sub(1, 32), i))
+				log(("buy %s %s → ok (shape %d)"):format(cat, sku:sub(1, 32), i))
 				return true
 			end
 		end
@@ -1232,7 +1180,7 @@ local function orderOnce(job)
 	if pipe.ordered then return false end
 	pipe.ordered = true
 	local ok, res = call("OrderJobParts", field(job, "Id", nil))
-	log(("order parts - %s %s"):format(tostring(ok), tostring(res)))
+	log(("order parts → %s %s"):format(tostring(ok), tostring(res)))
 	return true
 end
 
@@ -1314,11 +1262,11 @@ local function acceptOffer(off)
 	local id = field(off, "Id", nil)
 	if id == nil or attemptedOffers[id] then return end
 	attemptedOffers[id] = true
-	log(("accept %s $%s - engine %s"):format(
+	log(("accept %s $%s · engine %s"):format(
 		vehicleName(off), tostring(field(off, "Payment", "?")), tostring(jobEngineId(off) or "?")))
 	state.action = "accepting"
 	local ok, err = call("AcceptCustomerJob", id)
-	log(("  - %s %s"):format(tostring(ok), tostring(err)))
+	log(("  → %s %s"):format(tostring(ok), tostring(err)))
 end
 
 local function completeJob(job)
@@ -1330,7 +1278,7 @@ local function completeJob(job)
 	log("complete " .. tostring(field(job, "Id", nil)))
 	state.action = "completing"
 	local ok, err = call("CompleteCustomerJob", field(job, "Id", nil))
-	log(("  - %s %s"):format(tostring(ok), tostring(err)))
+	log(("  → %s %s"):format(tostring(ok), tostring(err)))
 	return ok == true
 end
 
@@ -1425,8 +1373,8 @@ local function phaseLog(inc, miss)
 	local sig = ("%s|%d|%d|%s"):format(pipe.phase, inc, #miss, table.concat(names, ","))
 	if sig == lastPhaseSig then return end
 	lastPhaseSig = sig
-	log(("phase %s - tasks %d - missing %d%s"):format(
-		pipe.phase, inc, #miss, #names > 0 and (" - " .. table.concat(names, ",")) or ""))
+	log(("phase %s · tasks %d · missing %d%s"):format(
+		pipe.phase, inc, #miss, #names > 0 and (" · " .. table.concat(names, ",")) or ""))
 end
 
 local function autoStep()
@@ -1455,7 +1403,7 @@ local function autoStep()
 		previewNeed(job)
 	end
 
-	local car = findJobCar(field(job, "Id", nil), job)
+	local car = findJobCar(field(job, "Id", nil))
 	if not car then state.action = "waiting for car"; return end
 
 	local tasks = getTasks(job)
@@ -1465,6 +1413,7 @@ local function autoStep()
 	end
 	local miss = missingParts(job)
 
+	-- Only complete after the pipeline actually ran.
 	if #miss == 0 and pipe.didWork then
 		local now = os.clock()
 		local last = completeAt[jobId] or 0
@@ -1476,7 +1425,7 @@ local function autoStep()
 				if n > 0 then
 					pipe.phase = "repair"
 					pipe.stalled = 0
-					log("wrong engine parts removed - repair/assemble again")
+					log("wrong engine parts removed → repair/assemble again")
 				end
 			end
 		else
@@ -1492,13 +1441,13 @@ local function autoStep()
 		if empty then
 			pipe.phase, pipe.stuck, pipe.stalled = "repair", 0, 0
 			pipe.didWork = true
-			log("bay empty - repair")
+			log("bay empty → repair")
 		elseif prog > 0 then
 			pipe.stuck = 0
 			pipe.didWork = true
 		else
 			pipe.phase = "repair"
-			log("teardown stalled - repair")
+			log("teardown stalled → repair")
 		end
 		return
 	end
@@ -1508,10 +1457,10 @@ local function autoStep()
 		if repairRound(car, job) > 0 then return end
 		if #collectLoose() == 0 then
 			pipe.phase = "verify"
-			log("nothing loose - verify")
+			log("nothing loose → verify")
 		else
 			pipe.phase = "assemble"
-			log("repair done - assemble")
+			log("repair done → assemble")
 		end
 		pipe.stalled = 0
 		return
@@ -1523,13 +1472,13 @@ local function autoStep()
 			pipe.phase = "verify"
 			pipe.stalled = 0
 			pipe.didWork = true
-			log("all installed - verify")
+			log("all installed → verify")
 		elseif prog > 0 then
 			pipe.stuck = 0
 			pipe.didWork = true
 		else
 			pipe.phase = "verify"
-			log("assemble stalled - verify")
+			log("assemble stalled → verify")
 		end
 		return
 	end
@@ -1550,7 +1499,7 @@ local function autoStep()
 				pipe.phase = "assemble"
 				pipe.stalled = 0
 				pipe.didWork = true
-				log("verify - installed " .. prog .. " recovered part(s)")
+				log("verify → installed " .. prog .. " recovered part(s)")
 				return
 			end
 			if none then missCache.at = 0 end
@@ -1559,7 +1508,7 @@ local function autoStep()
 		pipe.stalled = pipe.stalled + 1
 		state.action = ("recover missing %d"):format(#miss)
 		if pipe.stalled == 8 then
-			log(("recover stalled - tasks %d missing %s"):format(inc, table.concat(cats, ",")))
+			log(("recover stalled · tasks %d missing %s"):format(inc, table.concat(cats, ",")))
 			pipe.warned = true
 		end
 		return
@@ -1615,7 +1564,7 @@ headCover.BorderSizePixel = 0
 headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB LOOP v19"
+title.Text = "JOB LOOP v18"
 title.Position = UDim2.fromOffset(14, 0)
 title.Size = UDim2.fromOffset(110, 32)
 title.BackgroundTransparency = 1
@@ -1761,23 +1710,23 @@ button("Store", bayTab, 268, 300, 80, 22, Color3.fromRGB(90, 70, 110)).MouseButt
 end)
 
 local function manualTeardown(job)
-	local car = findJobCar(field(job, "Id", nil), job)
+	local car = findJobCar(field(job, "Id", nil))
 	if not car then log("no car"); return end
 	state.action = "manual teardown"
 	local empty, prog = teardownPass(car)
-	log(empty and "manual teardown done - empty" or ("manual teardown done - " .. prog))
+	log(empty and "manual teardown done · empty" or ("manual teardown done · " .. prog))
 end
 
 local function manualAssemble(job)
-	local car = findJobCar(field(job, "Id", nil), job)
+	local car = findJobCar(field(job, "Id", nil))
 	if not car then log("no car"); return end
 	state.action = "manual assemble"
 	local none, prog = assemblePass(car, job, true)
-	log(none and "manual assemble done - full" or ("manual assemble done - " .. prog))
+	log(none and "manual assemble done · full" or ("manual assemble done · " .. prog))
 end
 
 local function manualRepair(job)
-	local car = findJobCar(field(job, "Id", nil), job)
+	local car = findJobCar(field(job, "Id", nil))
 	if not car then log("no car"); return end
 	state.action = "manual repair"
 	for _ = 1, 8 do
@@ -1812,7 +1761,7 @@ for i, name in ipairs(placeList) do
 	local b = button(name, travelTab, 12 + col * 176, 12 + row * 34, 164, 28, C.surface)
 	b.MouseButton1Click:Connect(function()
 		local ok, res = call("TravelToLocation", name)
-		travelLog.Text = ("%s - %s %s"):format(name, tostring(ok), tostring(res))
+		travelLog.Text = ("%s → %s %s"):format(name, tostring(ok), tostring(res))
 	end)
 end
 local travelBox = Instance.new("TextBox")
@@ -1831,7 +1780,7 @@ button("Go", travelTab, 320, 150, 60, 28, C.accent).MouseButton1Click:Connect(fu
 	local name = travelBox.Text
 	if name == "" then return end
 	local ok, res = call("TravelToLocation", name)
-	travelLog.Text = ("%s - %s %s"):format(name, tostring(ok), tostring(res))
+	travelLog.Text = ("%s → %s %s"):format(name, tostring(ok), tostring(res))
 end)
 
 local logTab = tabs["LOG"]
@@ -1880,16 +1829,16 @@ copyAll.MouseButton1Click:Connect(function()
 	task.delay(1.4, function() if copyAll.Parent then copyAll.Text = "Copy log" end end)
 end)
 for i = 1, 4 do
-	local b = button("P" .. i, logTab, 116 + (i - 1) * 60, H - 74, 54, 26, C.surface)
+	local b = button("P" .. i, logTab, 116 + (i - 1) * 60, 54, 26, C.surface)
 	b.MouseButton1Click:Connect(function()
 		local text = table.concat(logLines, "\n")
 		local n = math.clamp(math.ceil(#text / 3000), 1, 4)
 		local per = math.ceil(#text / n)
 		local chunk = text:sub((i - 1) * per + 1, i * per)
 		if chunk ~= "" and clip(("===== PART %d/%d =====\n"):format(i, n) .. chunk) then
-			b.Text = "P" .. i .. " OK"
+			b.Text = "P" .. i .. " ✓"
 		else
-			b.Text = "P" .. i .. " FAIL"
+			b.Text = "P" .. i .. " ✗"
 		end
 		task.delay(1.2, function() if b.Parent then b.Text = "P" .. i end end)
 	end)
@@ -1941,12 +1890,12 @@ local function render()
 
 	local lines = {}
 	if job then
-		lines[#lines + 1] = ("%s  -  %s"):format(vehicleName(job), tostring(field(job, "CustomerName", "")))
+		lines[#lines + 1] = ("%s  ·  %s"):format(vehicleName(job), tostring(field(job, "CustomerName", "")))
 		lines[#lines + 1] = ("payment  $%s"):format(tostring(field(job, "Payment", "?")))
 		lines[#lines + 1] = ("engine   %s"):format(tostring(jobEngineId(job) or "?"))
 		local miss = missingParts(job)
 		lines[#lines + 1] = ("missing  %s"):format(#miss > 0 and table.concat(miss, ", ") or "none")
-		lines[#lines + 1] = ("phase    %s%s"):format(pipe.phase, pipe.didWork and " - worked" or "")
+		lines[#lines + 1] = ("phase    %s%s"):format(pipe.phase, pipe.didWork and " · worked" or "")
 	else
 		lines[#lines + 1] = "no active job"
 		lines[#lines + 1] = ("next offer  %s"):format(shortest((field(cj, "NextOfferAt", 0) or 0) - os.time()))
@@ -1959,14 +1908,14 @@ local function render()
 	if job then
 		for _, t in ipairs(getTasks(job)) do
 			tl[#tl + 1] = ("%s %-24s %s"):format(
-				field(t, "IsComplete", false) and "[x]" or "[ ]",
+				field(t, "IsComplete", false) and "✓" or "·",
 				tostring(field(t, "Type", "?")),
 				tostring(normCat(field(t, "Target", nil)) or ""))
 		end
 	end
 	taskLabel.Text = #tl > 0 and table.concat(tl, "\n") or ""
 
-	local car = job and findJobCar(field(job, "Id", nil), job) or nil
+	local car = job and findJobCar(field(job, "Id", nil)) or nil
 	local eng = job and jobEngineId(job) or nil
 	local bl = {}
 	if car then
@@ -1994,13 +1943,13 @@ local function render()
 	local mt = {}
 	for _, f in ipairs(FACTORS) do
 		local m = machines[f]
-		mt[#mt + 1] = ("%s>%s"):format(f, m and m.Name or "missing")
+		mt[#mt + 1] = ("%s→%s"):format(f, m and m.Name or "missing")
 	end
 	bayTools.Text = table.concat(mt, "   ")
-		.. ("\nslots %d/%d/%d - exact-flow v19"):format(LANES.Rust, LANES.Wear, LANES.Charge)
+		.. ("\nslots %d/%d/%d · engine-aware v18"):format(LANES.Rust, LANES.Wear, LANES.Charge)
 
 	refreshLog()
-	setStatus((state.auto and "AUTO - " or "MANUAL - ") .. state.action, state.auto and C.ok or C.muted)
+	setStatus((state.auto and "AUTO · " or "MANUAL · ") .. state.action, state.auto and C.ok or C.muted)
 end
 
 -- ================= wiring =================
@@ -2044,10 +1993,10 @@ do
 	releaseMounts()
 	local cj = getCJ()
 	if cj then
-		log("data ok - completed " .. tostring(field(cj, "CompletedCount", "?")))
+		log("data ok · completed " .. tostring(field(cj, "CompletedCount", "?")))
 		local job = getActiveJob(cj)
-		log(job and ("job " .. vehicleName(job) .. " - engine " .. tostring(jobEngineId(job) or "?")
-			.. " - tasks " .. #getTasks(job)) or "no active job yet")
+		log(job and ("job " .. vehicleName(job) .. " · engine " .. tostring(jobEngineId(job) or "?")
+			.. " · tasks " .. #getTasks(job)) or "no active job yet")
 		if job then previewNeed(job) end
 	else
 		log("CustomerJobs not reachable")
@@ -2062,9 +2011,9 @@ do
 			.. " eng=" .. tostring(eng or "?") .. " score=" .. score)
 	end
 	local machines = machinesByFactor()
-	log("slots rust " .. LANES.Rust .. " - wear " .. LANES.Wear .. " - charge " .. LANES.Charge)
-	log("exact remote flow: detach(part), RepairPart(part, Wear/Rust/Charge, nil), install(car, part, nil)")
-	log("completion gated by CarAssembly.GetMissing(carId, {})")
+	log("slots rust " .. LANES.Rust .. " · wear " .. LANES.Wear .. " · charge " .. LANES.Charge)
+	log("completion gated until teardown/repair/assemble runs")
+	log("matching: CarPartCmds.GetEngineId + CompatibleEngines")
 	for _, f in ipairs(FACTORS) do
 		local m = machines[f]
 		log(f .. " machine: " .. (m and m.Name or "missing"))
