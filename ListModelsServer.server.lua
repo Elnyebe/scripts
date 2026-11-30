@@ -1,5 +1,5 @@
--- Mini Spy v6 · full reset
-print("[MiniSpy] loading v6")
+-- Deep Spy v7 · require + remote + module recorder
+print("[DeepSpy] loading v7")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -8,13 +8,13 @@ local UIS = game:GetService("UserInputService")
 local plr = Players.LocalPlayer
 local pg = plr:WaitForChild("PlayerGui")
 
-local oldGui = pg:FindFirstChild("MiniSpyGui")
+local oldGui = pg:FindFirstChild("DeepSpyGui")
 if oldGui then oldGui:Destroy() end
 
-local W, H = 680, 470
+local W, H = 720, 500
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MiniSpyGui"
+gui.Name = "DeepSpyGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 
@@ -39,9 +39,9 @@ head.Parent = win
 Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
 
 local title = Instance.new("TextLabel")
-title.Text = "MINI SPY v6"
+title.Text = "DEEP SPY v7"
 title.Position = UDim2.fromOffset(12, 0)
-title.Size = UDim2.fromOffset(120, 34)
+title.Size = UDim2.fromOffset(130, 34)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 13
@@ -51,8 +51,8 @@ title.Parent = head
 
 local status = Instance.new("TextLabel")
 status.Text = "starting"
-status.Position = UDim2.fromOffset(138, 0)
-status.Size = UDim2.new(1, -340, 1, 0)
+status.Position = UDim2.fromOffset(145, 0)
+status.Size = UDim2.new(1, -350, 1, 0)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Gotham
 status.TextSize = 10
@@ -61,23 +61,22 @@ status.TextTruncate = Enum.TextTruncate.AtEnd
 status.TextColor3 = Color3.fromRGB(150, 150, 164)
 status.Parent = head
 
-local errorLabel = Instance.new("TextLabel")
-errorLabel.Text = ""
-errorLabel.Position = UDim2.fromOffset(10, 40)
-errorLabel.Size = UDim2.fromOffset(W - 20, 28)
-errorLabel.BackgroundColor3 = Color3.fromRGB(60, 25, 25)
-errorLabel.BorderSizePixel = 0
-errorLabel.Font = Enum.Font.Code
-errorLabel.TextSize = 9
-errorLabel.TextWrapped = true
-errorLabel.TextColor3 = Color3.fromRGB(255, 190, 190)
-errorLabel.Visible = false
-errorLabel.Parent = win
-Instance.new("UICorner", errorLabel).CornerRadius = UDim.new(0, 6)
+local errLabel = Instance.new("TextLabel")
+errLabel.Text = ""
+errLabel.Position = UDim2.fromOffset(10, 40)
+errLabel.Size = UDim2.fromOffset(W - 20, 28)
+errLabel.BackgroundColor3 = Color3.fromRGB(60, 25, 25)
+errLabel.TextColor3 = Color3.fromRGB(255, 190, 190)
+errLabel.Font = Enum.Font.Code
+errLabel.TextSize = 9
+errLabel.TextWrapped = true
+errLabel.Visible = false
+errLabel.Parent = win
+Instance.new("UICorner", errLabel).CornerRadius = UDim.new(0, 6)
 
-local function showError(msg)
-	errorLabel.Text = tostring(msg):sub(1, 240)
-	errorLabel.Visible = true
+local function showErr(e)
+	errLabel.Text = tostring(e):sub(1, 240)
+	errLabel.Visible = true
 end
 
 local function btn(text, parent, x, y, w, h, color)
@@ -96,9 +95,9 @@ local function btn(text, parent, x, y, w, h, color)
 	return b
 end
 
-local pauseBtn = btn("PAUSE", head, W - 190, 6, 60, 22)
-local clearBtn = btn("CLEAR", head, W - 122, 6, 52, 22)
-local killBtn = btn("KILL", head, W - 62, 6, 48, 22, Color3.fromRGB(130, 38, 38))
+local pauseBtn = btn("PAUSE", head, W - 200, 6, 60, 22)
+local clearBtn = btn("CLEAR", head, W - 132, 6, 52, 22)
+local killBtn = btn("KILL", head, W - 72, 6, 48, 22, Color3.fromRGB(130, 38, 38))
 
 local filterFrame = Instance.new("Frame")
 filterFrame.Position = UDim2.fromOffset(10, 76)
@@ -109,10 +108,10 @@ filterFrame.Parent = win
 Instance.new("UICorner", filterFrame).CornerRadius = UDim.new(0, 6)
 
 local filterBtns = {}
-local currentFilter = "ALL"
+local filter = "ALL"
 
-for i, name in ipairs({ "ALL", "C>S", "S>C", "ERR" }) do
-	local b = btn(name, filterFrame, 6 + (i - 1) * 84, 3, 76, 24,
+for i, name in ipairs({ "ALL", "REM", "MOD", "EVT" }) do
+	local b = btn(name, filterFrame, 6 + (i - 1) * 88, 3, 80, 24,
 		i == 1 and Color3.fromRGB(70, 100, 220) or Color3.fromRGB(46, 46, 56))
 	filterBtns[name] = b
 end
@@ -140,12 +139,11 @@ end)
 
 local lines = {}
 local paused = false
-local clipText = ""
 
 local function currentText()
 	local out = {}
 	for _, e in ipairs(lines) do
-		if currentFilter == "ALL" or e.cat == currentFilter then
+		if filter == "ALL" or e.cat == filter then
 			out[#out + 1] = e.text
 		end
 	end
@@ -153,9 +151,8 @@ local function currentText()
 end
 
 local function refresh()
-	clipText = currentText()
-	if clipText == "" then clipText = "(empty)" end
-	logBox.Text = clipText
+	local s = currentText()
+	logBox.Text = s == "" and "(empty)" or s
 end
 
 local function add(cat, msg)
@@ -163,10 +160,10 @@ local function add(cat, msg)
 
 	lines[#lines + 1] = {
 		cat = cat,
-		text = ("%s %-4s %s"):format(os.date("%H:%M:%S"), cat, tostring(msg)),
+		text = ("%s %-5s %s"):format(os.date("%H:%M:%S"), cat, tostring(msg)),
 	}
 
-	if #lines > 800 then table.remove(lines, 1) end
+	if #lines > 1000 then table.remove(lines, 1) end
 	refresh()
 end
 
@@ -186,8 +183,7 @@ for i = 1, 4 do
 	local b = btn("P" .. i, win, 108 + (i - 1) * 58, H - 66, 50, 26)
 	b.MouseButton1Click:Connect(function()
 		local s = currentText()
-		local n = 4
-		local per = math.ceil(#s / n)
+		local per = math.ceil(#s / 4)
 		local chunk = s:sub((i - 1) * per + 1, i * per)
 		local ok = chunk ~= "" and clip("===== PART " .. i .. "/4 =====\n" .. chunk)
 		b.Text = "P" .. i .. (ok and " ✓" or " ✗")
@@ -196,7 +192,7 @@ end
 
 for name, b in pairs(filterBtns) do
 	b.MouseButton1Click:Connect(function()
-		currentFilter = name
+		filter = name
 		for k, x in pairs(filterBtns) do
 			x.BackgroundColor3 = k == name and Color3.fromRGB(70, 100, 220) or Color3.fromRGB(46, 46, 56)
 		end
@@ -216,25 +212,17 @@ clearBtn.MouseButton1Click:Connect(function()
 	lines = {}
 	refresh()
 	status.Text = "cleared"
-	status.TextColor3 = Color3.fromRGB(150, 150, 164)
 end)
 
-local state = _G.__MiniSpyV6State or {}
-_G.__MiniSpyV6State = state
+-- formatting
 
-local function restoreHooks()
-	if type(hookfunction) == "function" then
-		if state.hf and state.of then pcall(hookfunction, state.hf, state.of) end
-		if state.hi and state.oi then pcall(hookfunction, state.hi, state.oi) end
-	end
-	state.hf = nil
-	state.hi = nil
+local function pack(...)
+	return { n = select("#", ...), ... }
 end
 
-killBtn.MouseButton1Click:Connect(function()
-	restoreHooks()
-	gui:Destroy()
-end)
+local function upk(a, from)
+	return unpack(a, from or 1, a.n)
+end
 
 local function short(v, d)
 	d = d or 0
@@ -243,9 +231,7 @@ local function short(v, d)
 
 	local t = typeof and typeof(v) or type(v)
 
-	if t == "Instance" then
-		return v.ClassName .. ":" .. v.Name
-	end
+	if t == "Instance" then return v.ClassName .. ":" .. v.Name end
 
 	if t == "CFrame" or t == "Vector3" then
 		local p = t == "CFrame" and v.Position or v
@@ -273,7 +259,7 @@ local function short(v, d)
 	if type(v) == "table" then
 		local out, n = {}, 0
 		for k, x in pairs(v) do
-			if n < 12 then
+			if n < 10 then
 				n = n + 1
 				out[n] = tostring(k) .. "=" .. short(x, d + 1)
 			end
@@ -284,14 +270,6 @@ local function short(v, d)
 	return tostring(v)
 end
 
-local function pack(...)
-	return { n = select("#", ...), ... }
-end
-
-local function unpackPack(a, from)
-	return unpack(a, from or 1, a.n)
-end
-
 local function fmt(a, from)
 	from = from or 1
 	local out = {}
@@ -299,77 +277,216 @@ local function fmt(a, from)
 	return table.concat(out, ", ")
 end
 
-local bootOk, bootErr = pcall(function()
-	restoreHooks()
+-- global state and restore
 
+local state = _G.__DeepSpyV7 or {}
+_G.__DeepSpyV7 = state
+
+state.conns = state.conns or {}
+state.hooks = state.hooks or {}
+state.restores = state.restores or {}
+
+local restores = state.restores
+local wrapped = setmetatable({}, { __mode = "k" })
+
+local function restoreAll()
+	for _, c in ipairs(state.conns) do pcall(function() c:Disconnect() end) end
+	state.conns = {}
+
+	for i = #restores, 1, -1 do
+		pcall(restores[i])
+	end
+	while #restores > 0 do restores[#restores] = nil end
+
+	if type(hookfunction) == "function" then
+		for _, h in pairs(state.hooks) do
+			pcall(function() hookfunction(h.repl, h.orig) end)
+		end
+	end
+	state.hooks = {}
+end
+
+restoreAll()
+
+killBtn.MouseButton1Click:Connect(function()
+	restoreAll()
+	gui:Destroy()
+end)
+
+-- module wrapper
+
+local function wrapTable(t, name, depth, seen)
+	if type(t) ~= "table" or depth > 3 then return end
+	if seen[t] or wrapped[t] then return end
+
+	seen[t] = true
+	wrapped[t] = true
+
+	for k, v in pairs(t) do
+		if type(k) == "string" and type(v) == "function" then
+			local orig = v
+			local key = name .. "." .. k
+
+			local repl
+			repl = function(...)
+				local a = pack(...)
+				local r = pack(pcall(function() return orig(upk(a)) end))
+
+				if not r[1] then
+					add("ERR", key .. "(" .. fmt(a) .. ") -> " .. short(r[2]))
+					error(r[2], 0)
+				end
+
+				add("MOD", key .. "(" .. fmt(a) .. ") -> " .. fmt(r, 2))
+				return upk(r, 2)
+			end
+
+			if pcall(function() t[k] = repl end) then
+				restores[#restores + 1] = function() t[k] = orig end
+			end
+		elseif type(k) == "string" and type(v) == "table" then
+			wrapTable(v, name .. "." .. k, depth + 1, seen)
+		end
+	end
+end
+
+-- global hook helper
+
+local function hookGlobal(name)
+	local orig = rawget(_G, name) or _G[name]
+	if type(orig) ~= "function" then return end
+
+	local repl
+	repl = function(...)
+		local a = pack(...)
+		local r = pack(pcall(function() return orig(upk(a)) end))
+
+		if not r[1] then
+			add("ERR", name .. "(" .. fmt(a) .. ") -> " .. short(r[2]))
+			error(r[2], 0)
+		end
+
+		add("GLOBAL", name .. "(" .. fmt(a) .. ") -> " .. fmt(r, 2))
+		return upk(r, 2)
+	end
+
+	if pcall(function() _G[name] = repl end) then
+		restores[#restores + 1] = function() _G[name] = orig end
+	end
+end
+
+-- boot
+
+local ok, err = pcall(function()
 	if type(hookfunction) ~= "function" then
 		add("ERR", "hookfunction unavailable")
 		return
 	end
 
-	local okFire = pcall(function()
-		state.hf = function(self, ...)
+	local function hookRemote(key, classValue, method, cat)
+		local okTarget, target = pcall(function() return classValue[method] end)
+		if not okTarget or not target then
+			add("ERR", "missing " .. method)
+			return
+		end
+
+		local h = {}
+
+		h.repl = function(self, ...)
 			local a = pack(...)
-			local r = pack(pcall(function()
-				return state.of(self, unpackPack(a))
-			end))
+			local r = pack(pcall(function() return h.orig(self, upk(a)) end))
 
 			if not r[1] then
-				add("ERR", "ERR FireServer " .. self.Name .. " -> " .. tostring(r[2]))
+				add("ERR", method .. "(" .. fmt(a) .. ") -> " .. short(r[2]))
 				error(r[2], 0)
 			end
 
-			add("C>S", self.Name .. ":FireServer(" .. fmt(a) .. ") -> " .. fmt(r, 2))
-			return unpackPack(r, 2)
+			add(cat, tostring(self.Name or self) .. "." .. method .. "(" .. fmt(a) .. ") -> " .. fmt(r, 2))
+			return upk(r, 2)
 		end
 
-		state.of = hookfunction(RemoteEvent.FireServer, state.hf)
-	end)
-
-	if not okFire then add("ERR", "FireServer hook failed") end
-
-	local okInvoke = pcall(function()
-		state.hi = function(self, ...)
-			local a = pack(...)
-			local r = pack(pcall(function()
-				return state.oi(self, unpackPack(a))
-			end))
-
-			if not r[1] then
-				add("ERR", "ERR InvokeServer " .. self.Name .. " -> " .. tostring(r[2]))
-				error(r[2], 0)
-			end
-
-			add("C>S", self.Name .. ":InvokeServer(" .. fmt(a) .. ") -> " .. fmt(r, 2))
-			return unpackPack(r, 2)
-		end
-
-		state.oi = hookfunction(RemoteFunction.InvokeServer, state.hi)
-	end)
-
-	if not okInvoke then add("ERR", "InvokeServer hook failed") end
-
-	local function listen(e)
-		if typeof(e) == "Instance" and e:IsA("RemoteEvent") then
-			e.OnClientEvent:Connect(function(...)
-				local a = pack(...)
-				add("S>C", e.Name .. ":OnClientEvent(" .. fmt(a) .. ")")
-			end)
+		local okHook, orig = pcall(hookfunction, target, h.repl)
+		if okHook and orig then
+			h.orig = orig
+			state.hooks[key] = h
+			add("INFO", method .. " hook on")
+		else
+			add("ERR", method .. " hook failed " .. tostring(orig))
 		end
 	end
 
+	local okRE, RE = pcall(function() return RemoteEvent end)
+	local okRF, RF = pcall(function() return RemoteFunction end)
+
+	if okRE and RE then
+		hookRemote("FireServer", RE, "FireServer", "REM")
+		hookRemote("FireClient", RE, "FireClient", "EVT")
+	end
+
+	if okRF and RF then
+		hookRemote("InvokeServer", RF, "InvokeServer", "REM")
+	end
+
+	hookGlobal("firetouchinterest")
+	hookGlobal("fireproximityprompt")
+	hookGlobal("fireclickdetector")
+
 	pcall(function()
-		for _, e in ipairs(RS:GetDescendants()) do listen(e) end
-		RS.DescendantAdded:Connect(listen)
+		local oldNew = Instance.new
+		Instance.new = function(cls, parent)
+			local o = oldNew(cls, parent)
+			add("CREATE", "Instance.new(" .. short(cls) .. ")")
+			return o
+		end
+		restores[#restores + 1] = function() Instance.new = oldNew end
 	end)
 
-	add("INFO", "spy ready · run downloaded script now")
+	pcall(function()
+		local oldRequire = require
+		_G.require = function(m)
+			local label = typeof and typeof(m) == "Instance" and m:GetFullName() or tostring(m)
+			local okReq, mod = pcall(oldRequire, m)
+
+			if not okReq then
+				error(mod, 0)
+			end
+
+			add("MOD", "REQUIRE " .. label)
+
+			if type(mod) == "table" then
+				pcall(wrapTable, mod, label, 0, {})
+			end
+
+			return mod
+		end
+		restores[#restores + 1] = function() _G.require = oldRequire end
+	end)
+
+	pcall(function()
+		local function listen(e)
+			if typeof(e) == "Instance" and e:IsA("RemoteEvent") then
+				local c = e.OnClientEvent:Connect(function(...)
+					local a = pack(...)
+					add("EVT", e.Name .. ":OnClientEvent(" .. fmt(a) .. ")")
+				end)
+				state.conns[#state.conns + 1] = c
+			end
+		end
+
+		for _, e in ipairs(RS:GetDescendants()) do listen(e) end
+		local c = RS.DescendantAdded:Connect(listen)
+		state.conns[#state.conns + 1] = c
+	end)
+
+	add("INFO", "deep spy ready · run downloaded script now")
 end)
 
-if not bootOk then
-	showError(bootErr)
-	add("ERR", "INIT ERROR " .. tostring(bootErr))
+if not ok then
+	showErr(err)
+	add("ERR", "INIT ERROR " .. tostring(err))
 end
+
+-- dragging
 
 local dragging, startInput, startPos, moveConn
 
@@ -382,12 +499,8 @@ head.InputBegan:Connect(function(input)
 	startPos = win.Position
 
 	if moveConn then moveConn:Disconnect() end
-
 	moveConn = UIS.InputChanged:Connect(function(move)
 		if not dragging then return end
-		if move.UserInputType ~= Enum.UserInputType.MouseMovement
-			and move.UserInputType ~= Enum.UserInputType.Touch then return end
-
 		local d = move.Position - startInput
 		win.Position = UDim2.new(
 			startPos.X.Scale,
@@ -404,7 +517,7 @@ UIS.InputEnded:Connect(function(input)
 	end
 end)
 
-status.Text = bootOk and "READY" or "ERROR"
-status.TextColor3 = bootOk and Color3.fromRGB(92, 214, 132) or Color3.fromRGB(226, 74, 74)
+status.Text = ok and "READY" or "ERROR"
+status.TextColor3 = ok and Color3.fromRGB(92, 214, 132) or Color3.fromRGB(226, 74, 74)
 
 gui.Parent = playerGui
