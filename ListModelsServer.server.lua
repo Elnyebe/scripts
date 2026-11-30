@@ -7,8 +7,8 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 local WINDOW_WIDTH = 360
-local CLOSED_HEIGHT = 124
-local OPEN_HEIGHT = 302
+local CLOSED_HEIGHT = 178
+local OPEN_HEIGHT = 364
 
 local COLORS = {
 	accent = Color3.fromRGB(90, 120, 255),
@@ -65,18 +65,6 @@ title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = COLORS.text
 title.Parent = window
 
--- Subtitle
-local subtitle = Instance.new("TextLabel")
-subtitle.Text = "Current players"
-subtitle.Position = UDim2.fromOffset(18, 46)
-subtitle.Size = UDim2.new(0, 200, 0, 16)
-subtitle.BackgroundTransparency = 1
-subtitle.Font = Enum.Font.Gotham
-subtitle.TextSize = 13
-subtitle.TextXAlignment = Enum.TextXAlignment.Left
-subtitle.TextColor3 = COLORS.muted
-subtitle.Parent = window
-
 -- Close button
 local closeButton = Instance.new("TextButton")
 closeButton.Name = "CloseButton"
@@ -97,97 +85,159 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 8)
 closeCorner.Parent = closeButton
 
--- Dropdown button
-local dropdownButton = Instance.new("TextButton")
-dropdownButton.Name = "DropdownButton"
-dropdownButton.Text = ""
-dropdownButton.Position = UDim2.fromOffset(18, 68)
-dropdownButton.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 40)
-dropdownButton.BackgroundColor3 = COLORS.surface
-dropdownButton.BorderSizePixel = 0
-dropdownButton.AutoButtonColor = false
-dropdownButton.Parent = window
+-- Section labels
+local playersSection = Instance.new("TextLabel")
+playersSection.Text = "Players"
+playersSection.Position = UDim2.fromOffset(18, 46)
+playersSection.Size = UDim2.new(0, 200, 0, 14)
+playersSection.BackgroundTransparency = 1
+playersSection.Font = Enum.Font.GothamMedium
+playersSection.TextSize = 12
+playersSection.TextXAlignment = Enum.TextXAlignment.Left
+playersSection.TextColor3 = COLORS.muted
+playersSection.Parent = window
 
-local dropdownCorner = Instance.new("UICorner")
-dropdownCorner.CornerRadius = UDim.new(0, 10)
-dropdownCorner.Parent = dropdownButton
+local modelsSection = Instance.new("TextLabel")
+modelsSection.Text = "Models"
+modelsSection.Position = UDim2.fromOffset(18, 112)
+modelsSection.Size = UDim2.new(0, 200, 0, 14)
+modelsSection.BackgroundTransparency = 1
+modelsSection.Font = Enum.Font.GothamMedium
+modelsSection.TextSize = 12
+modelsSection.TextXAlignment = Enum.TextXAlignment.Left
+modelsSection.TextColor3 = COLORS.muted
+modelsSection.Parent = window
 
-local dropdownStroke = Instance.new("UIStroke")
-dropdownStroke.Color = Color3.fromRGB(80, 80, 94)
-dropdownStroke.Thickness = 1
-dropdownStroke.Transparency = 0.5
-dropdownStroke.Parent = dropdownButton
+-- Dropdown factory
+local function createDropdown(name, y, placeholder)
+	local button = Instance.new("TextButton")
+	button.Name = name
+	button.Text = ""
+	button.Position = UDim2.fromOffset(18, y)
+	button.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 40)
+	button.BackgroundColor3 = COLORS.surface
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = false
+	button.Parent = window
 
-local selectedLabel = Instance.new("TextLabel")
-selectedLabel.Name = "SelectedLabel"
-selectedLabel.Text = "Select a player…"
-selectedLabel.Position = UDim2.fromOffset(14, 0)
-selectedLabel.Size = UDim2.new(1, -52, 1, 0)
-selectedLabel.BackgroundTransparency = 1
-selectedLabel.Font = Enum.Font.GothamMedium
-selectedLabel.TextSize = 15
-selectedLabel.TextXAlignment = Enum.TextXAlignment.Left
-selectedLabel.TextTruncate = Enum.TextTruncate.AtEnd
-selectedLabel.TextColor3 = COLORS.muted
-selectedLabel.Parent = dropdownButton
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = button
 
-local chevron = Instance.new("TextLabel")
-chevron.Name = "Chevron"
-chevron.Text = "▼"
-chevron.AnchorPoint = Vector2.new(1, 0.5)
-chevron.Position = UDim2.new(1, -12, 0.5, 0)
-chevron.Size = UDim2.fromOffset(20, 20)
-chevron.BackgroundTransparency = 1
-chevron.Font = Enum.Font.GothamBold
-chevron.TextSize = 11
-chevron.TextColor3 = COLORS.muted
-chevron.Parent = dropdownButton
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(80, 80, 94)
+	stroke.Thickness = 1
+	stroke.Transparency = 0.5
+	stroke.Parent = button
 
--- Player list
-local listFrame = Instance.new("ScrollingFrame")
-listFrame.Name = "PlayerList"
-listFrame.Position = UDim2.fromOffset(18, 116)
-listFrame.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 170)
-listFrame.BackgroundColor3 = COLORS.list
-listFrame.BorderSizePixel = 0
-listFrame.ScrollBarThickness = 4
-listFrame.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
-listFrame.CanvasSize = UDim2.new()
-listFrame.Visible = false
-listFrame.Parent = window
+	local label = Instance.new("TextLabel")
+	label.Name = "SelectedLabel"
+	label.Text = placeholder
+	label.Position = UDim2.fromOffset(14, 0)
+	label.Size = UDim2.new(1, -52, 1, 0)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamMedium
+	label.TextSize = 15
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.TextColor3 = COLORS.muted
+	label.Parent = button
 
-local listCorner = Instance.new("UICorner")
-listCorner.CornerRadius = UDim.new(0, 10)
-listCorner.Parent = listFrame
+	local chevron = Instance.new("TextLabel")
+	chevron.Name = "Chevron"
+	chevron.Text = "▼"
+	chevron.AnchorPoint = Vector2.new(1, 0.5)
+	chevron.Position = UDim2.new(1, -12, 0.5, 0)
+	chevron.Size = UDim2.fromOffset(20, 20)
+	chevron.BackgroundTransparency = 1
+	chevron.Font = Enum.Font.GothamBold
+	chevron.TextSize = 11
+	chevron.TextColor3 = COLORS.muted
+	chevron.Parent = button
 
-local listPadding = Instance.new("UIPadding")
-listPadding.PaddingTop = UDim.new(0, 6)
-listPadding.PaddingBottom = UDim.new(0, 6)
-listPadding.PaddingLeft = UDim.new(0, 6)
-listPadding.PaddingRight = UDim.new(0, 6)
-listPadding.Parent = listFrame
+	button.MouseEnter:Connect(function()
+		button.BackgroundColor3 = COLORS.surfaceHover
+	end)
 
-local listLayout = Instance.new("UIListLayout")
-listLayout.Padding = UDim.new(0, 4)
-listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-listLayout.Parent = listFrame
+	button.MouseLeave:Connect(function()
+		button.BackgroundColor3 = COLORS.surface
+	end)
 
-listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	listFrame.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 12)
+	return button, label, chevron, stroke
+end
+
+local playersButton, playersSelectedLabel, playersChevron, playersStroke =
+	createDropdown("PlayersDropdown", 64, "Select a player…")
+
+local modelsButton, modelsSelectedLabel, modelsChevron, modelsStroke =
+	createDropdown("ModelsDropdown", 130, "Select a model…")
+
+-- Shared list panel
+local panel = Instance.new("ScrollingFrame")
+panel.Name = "Panel"
+panel.Position = UDim2.fromOffset(18, 178)
+panel.Size = UDim2.fromOffset(WINDOW_WIDTH - 36, 170)
+panel.BackgroundColor3 = COLORS.list
+panel.BorderSizePixel = 0
+panel.ScrollBarThickness = 4
+panel.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
+panel.CanvasSize = UDim2.new()
+panel.Visible = false
+panel.Parent = window
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 10)
+panelCorner.Parent = panel
+
+local panelPadding = Instance.new("UIPadding")
+panelPadding.PaddingTop = UDim.new(0, 6)
+panelPadding.PaddingBottom = UDim.new(0, 6)
+panelPadding.PaddingLeft = UDim.new(0, 6)
+panelPadding.PaddingRight = UDim.new(0, 6)
+panelPadding.Parent = panel
+
+local panelLayout = Instance.new("UIListLayout")
+panelLayout.Padding = UDim.new(0, 4)
+panelLayout.SortOrder = Enum.SortOrder.LayoutOrder
+panelLayout.Parent = panel
+
+panelLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	panel.CanvasSize = UDim2.new(0, 0, 0, panelLayout.AbsoluteContentSize.Y + 12)
 end)
 
 -- State
 local selectedPlayer = nil
+local selectedModel = nil
+local activeCategory = nil
 local isOpen = false
 local sizeTween = nil
+local rowOrder = 0
 
-local function setOpen(open)
-	if isOpen == open then
+local function setButtonActive(stroke, active)
+	if active then
+		stroke.Color = COLORS.accent
+		stroke.Transparency = 0.1
+	else
+		stroke.Color = Color3.fromRGB(80, 80, 94)
+		stroke.Transparency = 0.5
+	end
+end
+
+local function closePanel()
+	if not isOpen then
 		return
 	end
-	isOpen = open
-	chevron.Text = open and "▲" or "▼"
-	listFrame.Visible = open
+
+	isOpen = false
+	activeCategory = nil
+	panel.Visible = false
+
+	playersChevron.Text = "▼"
+	modelsChevron.Text = "▼"
+	playersChevron.TextColor3 = COLORS.muted
+	modelsChevron.TextColor3 = COLORS.muted
+	setButtonActive(playersStroke, false)
+	setButtonActive(modelsStroke, false)
 
 	if sizeTween then
 		sizeTween:Cancel()
@@ -195,22 +245,16 @@ local function setOpen(open)
 	sizeTween = TweenService:Create(
 		window,
 		TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ Size = UDim2.fromOffset(WINDOW_WIDTH, open and OPEN_HEIGHT or CLOSED_HEIGHT) }
+		{ Size = UDim2.fromOffset(WINDOW_WIDTH, CLOSED_HEIGHT) }
 	)
 	sizeTween:Play()
 end
 
--- Rows
-local makeRow
-local refreshList
-
-makeRow = function(plr, order)
-	local isSelected = (plr == selectedPlayer)
-	local displayName = plr.DisplayName .. (plr == player and "  (you)" or "")
+local function addRow(text, isSelected, onClick)
+	rowOrder = rowOrder + 1
 
 	local row = Instance.new("TextButton")
-	row.Name = plr.Name
-	row.LayoutOrder = order
+	row.LayoutOrder = rowOrder
 	row.Size = UDim2.new(1, 0, 0, 34)
 	row.BackgroundColor3 = isSelected and COLORS.accent or COLORS.surface
 	row.BackgroundTransparency = isSelected and 0 or 0.15
@@ -221,67 +265,116 @@ makeRow = function(plr, order)
 	row.TextColor3 = COLORS.text
 	row.TextXAlignment = Enum.TextXAlignment.Left
 	row.TextTruncate = Enum.TextTruncate.AtEnd
-	row.Text = displayName
-	row.Parent = listFrame
+	row.Text = text
+	row.Parent = panel
 
-	local rowCorner = Instance.new("UICorner")
-	rowCorner.CornerRadius = UDim.new(0, 8)
-	rowCorner.Parent = row
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = row
 
-	local rowPadding = Instance.new("UIPadding")
-	rowPadding.PaddingLeft = UDim.new(0, 12)
-	rowPadding.PaddingRight = UDim.new(0, 12)
-	rowPadding.Parent = row
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(0, 12)
+	padding.PaddingRight = UDim.new(0, 12)
+	padding.Parent = row
 
 	row.MouseEnter:Connect(function()
-		if selectedPlayer ~= plr then
+		if not isSelected then
 			row.BackgroundColor3 = COLORS.surfaceHover
 			row.BackgroundTransparency = 0
 		end
 	end)
 
 	row.MouseLeave:Connect(function()
-		if selectedPlayer ~= plr then
+		if not isSelected then
 			row.BackgroundColor3 = COLORS.surface
 			row.BackgroundTransparency = 0.15
 		end
 	end)
 
 	row.MouseButton1Click:Connect(function()
-		selectedPlayer = plr
-		selectedLabel.Text = displayName
-		selectedLabel.TextColor3 = COLORS.text
-		setOpen(false)
-		task.defer(refreshList)
+		onClick()
+		closePanel()
 	end)
 end
 
-refreshList = function()
-	for _, child in ipairs(listFrame:GetChildren()) do
+local function refreshPanel()
+	for _, child in ipairs(panel:GetChildren()) do
 		if child:IsA("TextButton") then
 			child:Destroy()
 		end
 	end
 
-	local players = Players:GetPlayers()
-	table.sort(players, function(a, b)
-		return a.Name:lower() < b.Name:lower()
-	end)
+	rowOrder = 0
 
-	for index, plr in ipairs(players) do
-		makeRow(plr, index)
+	if activeCategory == "players" then
+		local players = Players:GetPlayers()
+		table.sort(players, function(a, b)
+			return a.Name:lower() < b.Name:lower()
+		end)
+
+		for _, plr in ipairs(players) do
+			local text = plr.DisplayName .. (plr == player and "  (you)" or "")
+			addRow(text, plr == selectedPlayer, function()
+				selectedPlayer = plr
+				playersSelectedLabel.Text = text
+				playersSelectedLabel.TextColor3 = COLORS.text
+			end)
+		end
+	elseif activeCategory == "models" then
+		local models = {}
+		for _, instance in ipairs(workspace:GetDescendants()) do
+			if instance:IsA("Model") then
+				table.insert(models, instance)
+			end
+		end
+
+		table.sort(models, function(a, b)
+			return a:GetFullName():lower() < b:GetFullName():lower()
+		end)
+
+		for _, model in ipairs(models) do
+			local text = model:GetFullName()
+			addRow(text, model == selectedModel, function()
+				selectedModel = model
+				modelsSelectedLabel.Text = text
+				modelsSelectedLabel.TextColor3 = COLORS.text
+			end)
+		end
 	end
 end
 
--- Hover styling
-dropdownButton.MouseEnter:Connect(function()
-	dropdownButton.BackgroundColor3 = COLORS.surfaceHover
-end)
+local function toggleCategory(category)
+	if isOpen and activeCategory == category then
+		closePanel()
+		return
+	end
 
-dropdownButton.MouseLeave:Connect(function()
-	dropdownButton.BackgroundColor3 = COLORS.surface
-end)
+	activeCategory = category
+	panel.Visible = true
+	refreshPanel()
 
+	playersChevron.Text = (category == "players") and "▲" or "▼"
+	modelsChevron.Text = (category == "models") and "▲" or "▼"
+	playersChevron.TextColor3 = (category == "players") and COLORS.accent or COLORS.muted
+	modelsChevron.TextColor3 = (category == "models") and COLORS.accent or COLORS.muted
+	setButtonActive(playersStroke, category == "players")
+	setButtonActive(modelsStroke, category == "models")
+
+	if not isOpen then
+		isOpen = true
+		if sizeTween then
+			sizeTween:Cancel()
+		end
+		sizeTween = TweenService:Create(
+			window,
+			TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Size = UDim2.fromOffset(WINDOW_WIDTH, OPEN_HEIGHT) }
+		)
+		sizeTween:Play()
+	end
+end
+
+-- Hover styling for close button
 closeButton.MouseEnter:Connect(function()
 	closeButton.BackgroundColor3 = COLORS.danger
 	closeButton.BackgroundTransparency = 0
@@ -295,8 +388,12 @@ closeButton.MouseLeave:Connect(function()
 end)
 
 -- Events
-dropdownButton.MouseButton1Click:Connect(function()
-	setOpen(not isOpen)
+playersButton.MouseButton1Click:Connect(function()
+	toggleCategory("players")
+end)
+
+modelsButton.MouseButton1Click:Connect(function()
+	toggleCategory("models")
 end)
 
 closeButton.MouseButton1Click:Connect(function()
@@ -305,20 +402,25 @@ closeButton.MouseButton1Click:Connect(function()
 end)
 
 Players.PlayerAdded:Connect(function()
-	refreshList()
+	if activeCategory == "players" then
+		refreshPanel()
+	end
 end)
 
 Players.ChildRemoved:Connect(function(child)
 	if not child:IsA("Player") then
 		return
 	end
+
 	if child == selectedPlayer then
 		selectedPlayer = nil
-		selectedLabel.Text = "Select a player…"
-		selectedLabel.TextColor3 = COLORS.muted
+		playersSelectedLabel.Text = "Select a player…"
+		playersSelectedLabel.TextColor3 = COLORS.muted
 	end
-	refreshList()
+
+	if activeCategory == "players" then
+		refreshPanel()
+	end
 end)
 
-refreshList()
 gui.Parent = playerGui
