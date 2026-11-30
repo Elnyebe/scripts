@@ -1,4 +1,4 @@
--- Module Dump GUI
+-- Module Dump GUI · Android-aware file saving
 print("[Dump] loading")
 
 local Players = game:GetService("Players")
@@ -55,13 +55,11 @@ local function readSource(module)
 	if not module or not module:IsA("ModuleScript") then
 		return nil, "missing"
 	end
-
 	if type(decompile) == "function" then
 		local ok, src = pcall(decompile, module)
 		if ok and type(src) == "string" and #src > 0 then
 			return src
 		end
-
 		if type(getscriptbytecode) == "function" then
 			local ok2, bytecode = pcall(getscriptbytecode, module)
 			if ok2 and bytecode then
@@ -72,14 +70,130 @@ local function readSource(module)
 			end
 		end
 	end
-
 	if type(module.Source) == "string" and #module.Source > 0 then
 		return module.Source
 	end
-
 	return nil, "no source"
 end
 
+-- ============ storage ============
+local saveDir = nil
+local probeLog = {}
+
+local function candidateDirs()
+	local out = {}
+	local seen = {}
+
+	local function add(p)
+		if type(p) == "string" and not seen[p] then
+			seen[p] = true
+			out[#out + 1] = p
+		end
+	end
+
+	if type(getworkspace) == "function" then
+		local ok, ws = pcall(getworkspace)
+		if ok then add(ws) end
+	end
+
+	-- Android shared storage first, so a file manager / PC can reach it
+	add("/sdcard/Download/JunkyardDump")
+	add("/storage/emulated/0/Download/JunkyardDump")
+	add("/sdcard/Documents/JunkyardDump")
+	add("/storage/emulated/0/Documents/JunkyardDump")
+	add("/sdcard/Download")
+	add("/storage/emulated/0/Download")
+
+	-- relative = executor workspace
+	add("")
+
+	return out
+end
+
+local function join(dir, name)
+	if dir == "" then return name end
+	return dir .. "/" .. name
+end
+
+local function ensureDir(dir)
+	if dir == "" then return end
+	if type(makefolder) == "function" then
+		pcall(makefolder, dir)
+	end
+end
+
+local function probeDir(dir)
+	if type(writefile) ~= "function" then
+		return false, "no writefile"
+	end
+
+	ensureDir(dir)
+
+	local probe = join(dir, ".cj_probe")
+	local ok = pcall(writefile, probe, "ok")
+	if not ok then
+		return false, "write denied"
+	end
+
+	if type(readfile) == "function" then
+		local ok2, content = pcall(readfile, probe)
+		if not ok2 or content ~= "ok" then
+			return false, "read back failed"
+		end
+	end
+
+	if type(isfile) == "function" then
+		local ok3, exists = pcall(isfile, probe)
+		if ok3 and exists == false then
+			return false, "file not found after write"
+		end
+	end
+
+	pcall(function()
+		if type(delfile) == "function" then delfile(probe) end
+	end)
+
+	return true, "ok"
+end
+
+local function resolveDir(force)
+	if saveDir ~= nil and not force then
+		return saveDir
+	end
+
+	probeLog = {}
+	for _, dir in ipairs(candidateDirs()) do
+		local ok, why = probeDir(dir)
+		probeLog[#probeLog + 1] = ("%s → %s"):format(dir == "" and "(workspace)" or dir, ok and "writable" or why)
+		if ok then
+			saveDir = dir
+			return dir
+		end
+	end
+
+	saveDir = false
+	return false
+end
+
+local function saveText(name, text)
+	local dir = resolveDir()
+	if dir == false then
+		return nil, "no writable directory"
+	end
+
+	if type(writefile) ~= "function" then
+		return nil, "writefile unavailable"
+	end
+
+	local path = join(dir, name)
+	local ok, err = pcall(writefile, path, text)
+	if not ok then
+		return nil, tostring(err)
+	end
+	return path
+end
+
+-- ============ palette ============
 local C = {
 	bg = Color3.fromRGB(20, 20, 25),
 	header = Color3.fromRGB(34, 34, 40),
@@ -96,6 +210,7 @@ local C = {
 
 local W, H = 700, 520
 
+-- ============ shell ============
 local gui = Instance.new("ScreenGui")
 gui.Name = "ModuleDumpGui"
 gui.ResetOnSpawn = false
@@ -175,6 +290,8 @@ end
 local dumpAllBtn = makeButton("Dump all", 10, 36, 90, C.accent)
 local saveBtn = makeButton("Save file", 104, 36, 90)
 local copyBtn = makeButton("Copy all", 198, 36, 90)
+local whereBtn = makeButton("Where?", 292, 36, 80)
+local oneBtn = makeButton("One file", 376, 36, 90)
 local stopBtn = makeButton("TERMINATE", W - 110, 36, 100, Color3.fromRGB(120, 40, 40))
 
 -- module list
@@ -258,7 +375,7 @@ for i = 1, MAX_PARTS do
 	partButtons[i] = b
 end
 
--- state
+-- ============ state ============
 local running = true
 local sources = {}
 local rowButtons = {}
@@ -285,7 +402,6 @@ local function tryClipboard(text)
 	if Clipboard and type(Clipboard.setclipboard) == "function" then
 		setters[#setters + 1] = function(t) Clipboard.setclipboard(t) end
 	end
-
 	for _, setter in ipairs(setters) do
 		local ok = pcall(setter, text)
 		if ok then
@@ -301,15 +417,6 @@ local function tryClipboard(text)
 		end
 	end
 	return false
-end
-
-local function writeFile(name, text)
-	if type(writefile) ~= "function" then
-		return false, "no writefile"
-	end
-	local ok, err = pcall(writefile, name, text)
-	if ok then return true end
-	return false, tostring(err)
 end
 
 local function currentText()
@@ -412,7 +519,6 @@ for index, target in ipairs(TARGETS) do
 	row.TextTruncate = Enum.TextTruncate.AtEnd
 	row.TextColor3 = C.muted
 	row.Text = "  " .. target.label
-	row.TextXAlignment = Enum.TextXAlignment.Left
 	row.Parent = listFrame
 
 	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
@@ -427,12 +533,21 @@ for index, target in ipairs(TARGETS) do
 	rowButtons[index] = row
 end
 
--- dump all
+-- ============ dump all ============
 dumpAllBtn.MouseButton1Click:Connect(function()
 	if not running then return end
 	task.spawn(function()
 		setStatus("dumping…", C.accent)
+
+		local dir = resolveDir(true)
+		if dir == false then
+			setStatus("no writable folder — use Copy all", C.bad)
+		else
+			setStatus("saving to " .. (dir == "" and "executor workspace" or dir), C.accent)
+		end
+
 		local okCount, failCount, savedCount = 0, 0, 0
+		local combined = {}
 
 		for index, target in ipairs(TARGETS) do
 			if not running then return end
@@ -445,8 +560,11 @@ dumpAllBtn.MouseButton1Click:Connect(function()
 				paintRow(index, C.ok)
 				okCount += 1
 
-				local saved = writeFile("cj_" .. target.label .. ".lua", src)
-				if saved then savedCount += 1 end
+				combined[#combined + 1] = ("===== %s ====="):format(target.label)
+				combined[#combined + 1] = src
+
+				local path = saveText("cj_" .. target.label .. ".lua", src)
+				if path then savedCount += 1 end
 			else
 				paintRow(index, C.bad)
 				failCount += 1
@@ -456,7 +574,14 @@ dumpAllBtn.MouseButton1Click:Connect(function()
 			task.wait(0.05)
 		end
 
-		setStatus(("ok %d · fail %d · saved %d files"):format(okCount, failCount, savedCount), C.ok)
+		if #combined > 0 then
+			local allPath = saveText("cj_ALL.lua", table.concat(combined, "\n\n"))
+			if allPath then
+				print("[Dump] combined → " .. allPath)
+			end
+		end
+
+		setStatus(("ok %d · fail %d · saved %d"):format(okCount, failCount, savedCount), C.ok)
 
 		if selected then
 			selectTarget(selected)
@@ -466,6 +591,7 @@ dumpAllBtn.MouseButton1Click:Connect(function()
 	end)
 end)
 
+-- ============ save selected ============
 saveBtn.MouseButton1Click:Connect(function()
 	if not running then return end
 	local text = currentText()
@@ -474,14 +600,84 @@ saveBtn.MouseButton1Click:Connect(function()
 		return
 	end
 	local label = TARGETS[selected].label
-	local ok, err = writeFile("cj_" .. label .. ".lua", text)
-	if ok then
-		setStatus("saved cj_" .. label .. ".lua", C.ok)
+	local path, err = saveText("cj_" .. label .. ".lua", text)
+	if path then
+		setStatus("saved → " .. path, C.ok)
+		print("[Dump] saved " .. path)
 	else
 		setStatus("save failed · " .. tostring(err), C.bad)
 	end
 end)
 
+-- ============ one file ============
+oneBtn.MouseButton1Click:Connect(function()
+	if not running then return end
+	if #sources == 0 then
+		setStatus("dump first", C.warn)
+		return
+	end
+
+	local combined = {}
+	for index, target in ipairs(TARGETS) do
+		if sources[index] then
+			combined[#combined + 1] = ("===== %s ====="):format(target.label)
+			combined[#combined + 1] = sources[index]
+		end
+	end
+
+	local text = table.concat(combined, "\n\n")
+	local path, err = saveText("cj_ALL.lua", text)
+	if path then
+		setStatus("one file → " .. path, C.ok)
+	else
+		setStatus("failed · " .. tostring(err), C.bad)
+	end
+end)
+
+-- ============ where ============
+whereBtn.MouseButton1Click:Connect(function()
+	if not running then return end
+
+	local dir = resolveDir(true)
+
+	print("")
+	print("===== storage =====")
+	print("executor:", tostring(getexecutorname and select(2, pcall(getexecutorname)) or "?"))
+	for _, line in ipairs(probeLog) do
+		print("  " .. line)
+	end
+	print("chosen:", dir == false and "NONE" or (dir == "" and "(workspace)" or dir))
+
+	if dir and dir ~= "" then
+		if type(listfiles) == "function" then
+			local ok, files = pcall(listfiles, dir)
+			if ok and type(files) == "table" then
+				print("files in " .. dir .. ":")
+				for _, f in ipairs(files) do
+					print("  " .. tostring(f))
+				end
+			end
+		end
+		if type(setclipboard) == "function" then
+			pcall(setclipboard, dir)
+			print("path copied to clipboard")
+		end
+	end
+
+	if dir == false then
+		print("")
+		print("no shared storage writable.")
+		print("fall back to Copy all / P1-P6, or check the executor's")
+		print("storage permission in Android settings.")
+		setStatus("no writable folder — copy instead", C.bad)
+	elseif dir == "" then
+		setStatus("saving to executor workspace", C.warn)
+	else
+		setStatus("saving to " .. dir, C.ok)
+	end
+end)
+
+-- ============ copy ============
 copyBtn.MouseButton1Click:Connect(function()
 	if not running then return end
 	local text = currentText()
@@ -527,6 +723,7 @@ for i, b in ipairs(partButtons) do
 	end)
 end
 
+-- ============ terminate ============
 stopBtn.MouseButton1Click:Connect(function()
 	if not running then return end
 	running = false
@@ -535,7 +732,7 @@ stopBtn.MouseButton1Click:Connect(function()
 	gui:Destroy()
 end)
 
--- drag
+-- ============ drag ============
 local dragging, dragStart, startPos, dragConn
 
 head.InputBegan:Connect(function(input)
@@ -567,7 +764,18 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
+-- ============ boot ============
 setStatus("loaded · press Dump all")
+
+local dir = resolveDir(true)
+if dir == false then
+	print("[Dump] WARNING: no writable storage — use Copy all")
+elseif dir == "" then
+	print("[Dump] saving to executor workspace (not shared storage)")
+else
+	print("[Dump] saving to " .. dir)
+end
+
 selectTarget(1)
 
 gui.Parent = playerGui
