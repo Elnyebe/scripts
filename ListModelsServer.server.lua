@@ -1,4 +1,4 @@
--- Module Dump GUI · Android-aware file saving
+-- Module Dump GUI · Android-aware · PS Scripts aware
 print("[Dump] loading")
 
 local Players = game:GetService("Players")
@@ -33,7 +33,28 @@ local TARGETS = {
 	{ label = "ClientData",       base = "PS", path = { "Modules", "ClientData" } },
 	{ label = "PartInfo",         base = "PS", path = { "Modules", "PartInfo" } },
 	{ label = "CarPartCmds",      base = "PS", path = { "Modules", "CarPartCmds" } },
+	{ label = "PlayerItemCmds",   base = "PS", path = { "Modules", "PlayerItemCmds" } },
+	{ label = "ShopMachines",     base = "RS", path = { "Shared", "ShopMachines" } },
+	{ label = "PartRules2",       base = "RS", path = { "Shared", "PartFamilies" } },
+	{ label = "ProximityPromptManager", base = "RS", path = { "Shared", "ProximityPromptManager" } },
 }
+
+-- auto-discover LocalScripts under PlayerScripts.Scripts
+do
+	local ps = player:FindFirstChild("PlayerScripts")
+	local scriptsFolder = ps and ps:FindFirstChild("Scripts")
+	if scriptsFolder then
+		for _, child in ipairs(scriptsFolder:GetChildren()) do
+			if child:IsA("LocalScript") then
+				TARGETS[#TARGETS + 1] = {
+					label = "S_" .. child.Name,
+					base = "PS",
+					path = { "Scripts", child.Name },
+				}
+			end
+		end
+	end
+end
 
 local function baseOf(name)
 	if name == "PS" then
@@ -53,9 +74,13 @@ local function resolve(base, path)
 end
 
 local function readSource(module)
-	if not module or not module:IsA("ModuleScript") then
+	if not module then
 		return nil, "missing"
 	end
+	if not (module:IsA("ModuleScript") or module:IsA("LocalScript") or module:IsA("Script")) then
+		return nil, "not a script (" .. module.ClassName .. ")"
+	end
+
 	if type(decompile) == "function" then
 		local ok, src = pcall(decompile, module)
 		if ok and type(src) == "string" and #src > 0 then
@@ -71,9 +96,11 @@ local function readSource(module)
 			end
 		end
 	end
+
 	if type(module.Source) == "string" and #module.Source > 0 then
 		return module.Source
 	end
+
 	return nil, "no source"
 end
 
@@ -97,15 +124,12 @@ local function candidateDirs()
 		if ok then add(ws) end
 	end
 
-	-- Android shared storage first, so a file manager / PC can reach it
 	add("/sdcard/Download/JunkyardDump")
 	add("/storage/emulated/0/Download/JunkyardDump")
 	add("/sdcard/Documents/JunkyardDump")
 	add("/storage/emulated/0/Documents/JunkyardDump")
 	add("/sdcard/Download")
 	add("/storage/emulated/0/Download")
-
-	-- relative = executor workspace
 	add("")
 
 	return out
@@ -181,11 +205,9 @@ local function saveText(name, text)
 	if dir == false then
 		return nil, "no writable directory"
 	end
-
 	if type(writefile) ~= "function" then
 		return nil, "writefile unavailable"
 	end
-
 	local path = join(dir, name)
 	local ok, err = pcall(writefile, path, text)
 	if not ok then
@@ -775,6 +797,13 @@ elseif dir == "" then
 	print("[Dump] saving to executor workspace (not shared storage)")
 else
 	print("[Dump] saving to " .. dir)
+end
+
+print("[Dump] targets: " .. #TARGETS)
+for _, t in ipairs(TARGETS) do
+	if t.label:sub(1, 2) == "S_" then
+		print("  script found: " .. t.label)
+	end
 end
 
 selectTarget(1)
