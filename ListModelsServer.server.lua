@@ -1,21 +1,19 @@
--- LocalScript
--- Location: StarterPlayer > StarterPlayerScripts
-print("[Junkyard] loaded")
+-- Job Sniper
+print("[Sniper] loaded")
 
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
-local mouse = player:GetMouse()
 
-local WINDOW_WIDTH = 320
-local WINDOW_HEIGHT = 420
-local PILL_WIDTH = 200
+local WINDOW_WIDTH = 340
+local WINDOW_HEIGHT = 460
+local PILL_WIDTH = 190
 local PILL_HEIGHT = 46
-local MAX_ALERTS = 60
+local MAX_JOBS = 120
+local ACCEPT_COOLDOWN = 0.8
 
 local COLORS = {
 	accent = Color3.fromRGB(90, 120, 255),
@@ -32,114 +30,53 @@ local COLORS = {
 	alert = Color3.fromRGB(255, 200, 90),
 }
 
--- "Junkyard_Civic" -> "Civic"
-local function carName(raw)
-	if raw:sub(1, 9):lower() == "junkyard_" then
-		local rest = raw:sub(10)
-		if rest ~= "" then
-			return rest
-		end
+-- UUID detection
+local UUID_PATTERN = "%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x"
+local UUID_EXACT = "^" .. UUID_PATTERN .. "$"
+
+local NAME_KEYS = { "name", "car", "carname", "model", "title", "label", "customer", "customername" }
+local PRICE_KEYS = { "price", "value", "reward", "payout", "amount", "money", "cash" }
+local RARITY_KEYS = { "rarity", "tier", "class", "grade" }
+
+local function isUuid(value)
+	return type(value) == "string" and value:match(UUID_EXACT) ~= nil
+end
+
+local function extractUuids(text)
+	local found = {}
+	for uuid in text:gmatch(UUID_PATTERN) do
+		found[#found + 1] = uuid
 	end
-	return raw
+	return found
 end
 
-local function cleanPath(path)
-	return (path:gsub("^Workspace%.", ""))
-end
-
-local function displayPath(instance)
-	local ok, full = pcall(function()
-		return instance:GetFullName()
-	end)
-	if ok and type(full) == "string" then
-		return cleanPath(full)
-	end
-	return instance.Name
-end
-
-local function stripTags(s)
-	return (s:gsub("<[^>]->", ""))
-end
-
--- Pull readable text out of whatever the remote sends.
-local function collectText(value, out, depth)
-	if type(value) == "string" then
-		local s = stripTags(value)
-		if s ~= "" then
-			out[#out + 1] = s
-		end
-	elseif type(value) == "number" then
-		out[#out + 1] = tostring(value)
-	elseif type(value) == "table" and depth < 2 then
-		local preferred = value.Text or value.Message or value.Msg or value.Content
-		if type(preferred) == "string" then
-			local s = stripTags(preferred)
-			if s ~= "" then
-				out[#out + 1] = s
-			end
-		else
-			local keys = {}
-			for k in pairs(value) do
-				keys[#keys + 1] = k
-			end
-			table.sort(keys, function(a, b)
-				return tostring(a) < tostring(b)
-			end)
-			for _, k in ipairs(keys) do
-				collectText(value[k], out, depth + 1)
+local function pickField(tbl, keys)
+	for _, wanted in ipairs(keys) do
+		for key, value in pairs(tbl) do
+			if type(key) == "string" and key:lower() == wanted then
+				if type(value) == "string" or type(value) == "number" then
+					return value
+				end
 			end
 		end
 	end
+	return nil
 end
 
-local function formatAlert(...)
-	local out = {}
-	for i = 1, select("#", ...) do
-		collectText(select(i, ...), out, 0)
-	end
-	return table.concat(out, " ")
-end
-
-local function makeScrollingFrame(parent)
-	local p = Instance.new("ScrollingFrame")
-	p.BackgroundColor3 = COLORS.list
-	p.BorderSizePixel = 0
-	p.ScrollBarThickness = 3
-	p.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
-	p.CanvasSize = UDim2.new()
-	p.Parent = parent
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 10)
-	corner.Parent = p
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 5)
-	padding.PaddingBottom = UDim.new(0, 5)
-	padding.PaddingLeft = UDim.new(0, 5)
-	padding.PaddingRight = UDim.new(0, 5)
-	padding.Parent = p
-
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 3)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = p
-
-	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-		p.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 10)
-	end)
-
-	return p
+local function formatPrice(value)
+	local n = math.floor(tonumber(value) or 0)
+	local s = tostring(n):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	return (s:gsub("^,", ""))
 end
 
 -- Replace any previous copy
-local existing = playerGui:FindFirstChild("JunkyardGui")
+local existing = playerGui:FindFirstChild("JobSniperGui")
 if existing then
 	existing:Destroy()
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "JunkyardGui"
+gui.Name = "JobSniperGui"
 gui.ResetOnSpawn = false
 
 -- Window
@@ -166,7 +103,7 @@ windowStroke.Thickness = 1
 windowStroke.Transparency = 0.4
 windowStroke.Parent = window
 
--- Header (drag area)
+-- Header
 local header = Instance.new("Frame")
 header.Name = "Header"
 header.Size = UDim2.new(1, 0, 0, 50)
@@ -175,8 +112,8 @@ header.Active = true
 header.Parent = window
 
 local title = Instance.new("TextLabel")
-title.Text = "Junkyard Cars"
-title.Position = UDim2.fromOffset(14, 7)
+title.Text = "Job Sniper"
+title.Position = UDim2.fromOffset(14, 6)
 title.Size = UDim2.new(0, 210, 0, 20)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
@@ -185,16 +122,33 @@ title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = COLORS.text
 title.Parent = header
 
-local countLabel = Instance.new("TextLabel")
-countLabel.Text = "Scanning…"
-countLabel.Position = UDim2.fromOffset(14, 27)
-countLabel.Size = UDim2.new(0, 210, 0, 14)
-countLabel.BackgroundTransparency = 1
-countLabel.Font = Enum.Font.Gotham
-countLabel.TextSize = 11
-countLabel.TextXAlignment = Enum.TextXAlignment.Left
-countLabel.TextColor3 = COLORS.muted
-countLabel.Parent = header
+local subtitle = Instance.new("TextLabel")
+subtitle.Text = "Watching remote traffic…"
+subtitle.Position = UDim2.fromOffset(14, 26)
+subtitle.Size = UDim2.new(0, 220, 0, 14)
+subtitle.BackgroundTransparency = 1
+subtitle.Font = Enum.Font.Gotham
+subtitle.TextSize = 11
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+subtitle.TextColor3 = COLORS.muted
+subtitle.Parent = header
+
+local copyButton = Instance.new("TextButton")
+copyButton.Name = "CopyButton"
+copyButton.Text = "Copy"
+copyButton.Position = UDim2.fromOffset(WINDOW_WIDTH - 88, 13)
+copyButton.Size = UDim2.fromOffset(24, 24)
+copyButton.BackgroundColor3 = COLORS.surface
+copyButton.BorderSizePixel = 0
+copyButton.AutoButtonColor = false
+copyButton.Font = Enum.Font.GothamBold
+copyButton.TextSize = 8
+copyButton.TextColor3 = COLORS.muted
+copyButton.Parent = header
+
+local copyCorner = Instance.new("UICorner")
+copyCorner.CornerRadius = UDim.new(0, 7)
+copyCorner.Parent = copyButton
 
 local minimizeButton = Instance.new("TextButton")
 minimizeButton.Name = "MinimizeButton"
@@ -230,155 +184,132 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 7)
 closeCorner.Parent = closeButton
 
--- Tabs
-local function makeTab(name, text, x)
-	local button = Instance.new("TextButton")
-	button.Name = name
-	button.Text = text
-	button.Position = UDim2.fromOffset(x, 54)
-	button.Size = UDim2.fromOffset(96, 26)
-	button.BackgroundColor3 = COLORS.surface
-	button.BorderSizePixel = 0
-	button.AutoButtonColor = false
-	button.Font = Enum.Font.GothamBold
-	button.TextSize = 11
-	button.TextColor3 = COLORS.muted
-	button.Parent = window
+-- Controls
+local autoButton = Instance.new("TextButton")
+autoButton.Name = "AutoButton"
+autoButton.Text = "Auto: OFF"
+autoButton.Position = UDim2.fromOffset(10, 54)
+autoButton.Size = UDim2.fromOffset(70, 26)
+autoButton.BackgroundColor3 = COLORS.surface
+autoButton.BorderSizePixel = 0
+autoButton.AutoButtonColor = false
+autoButton.Font = Enum.Font.GothamBold
+autoButton.TextSize = 11
+autoButton.TextColor3 = COLORS.text
+autoButton.Parent = window
 
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 8)
-	corner.Parent = button
+local autoCorner = Instance.new("UICorner")
+autoCorner.CornerRadius = UDim.new(0, 7)
+autoCorner.Parent = autoButton
 
-	return button
-end
+local priceBox = Instance.new("TextBox")
+priceBox.Name = "PriceBox"
+priceBox.Text = ""
+priceBox.PlaceholderText = "Min $"
+priceBox.PlaceholderColor3 = COLORS.muted
+priceBox.Position = UDim2.fromOffset(86, 54)
+priceBox.Size = UDim2.fromOffset(76, 26)
+priceBox.BackgroundColor3 = COLORS.list
+priceBox.BorderSizePixel = 0
+priceBox.ClearTextOnFocus = false
+priceBox.Font = Enum.Font.Gotham
+priceBox.TextSize = 12
+priceBox.TextXAlignment = Enum.TextXAlignment.Left
+priceBox.TextColor3 = COLORS.text
+priceBox.Parent = window
 
-local carsTab = makeTab("CarsTab", "Cars (0)", 10)
-local logTab = makeTab("LogTab", "Log (0)", 112)
-local alertsTab = makeTab("AlertsTab", "Alerts (0)", 214)
+local priceCorner = Instance.new("UICorner")
+priceCorner.CornerRadius = UDim.new(0, 7)
+priceCorner.Parent = priceBox
 
--- Pages
-local function makePage()
-	local page = Instance.new("Frame")
-	page.Position = UDim2.fromOffset(10, 86)
-	page.Size = UDim2.new(1, -20, 1, -122)
-	page.BackgroundTransparency = 1
-	page.Visible = false
-	page.Parent = window
-	return page
-end
+local pricePad = Instance.new("UIPadding")
+pricePad.PaddingLeft = UDim.new(0, 8)
+pricePad.PaddingRight = UDim.new(0, 8)
+pricePad.Parent = priceBox
 
-local carsPage = makePage()
-local logPage = makePage()
-local alertsPage = makePage()
+local keywordBox = Instance.new("TextBox")
+keywordBox.Name = "KeywordBox"
+keywordBox.Text = ""
+keywordBox.PlaceholderText = "Car / rarity"
+keywordBox.PlaceholderColor3 = COLORS.muted
+keywordBox.Position = UDim2.fromOffset(168, 54)
+keywordBox.Size = UDim2.fromOffset(162, 26)
+keywordBox.BackgroundColor3 = COLORS.list
+keywordBox.BorderSizePixel = 0
+keywordBox.ClearTextOnFocus = false
+keywordBox.Font = Enum.Font.Gotham
+keywordBox.TextSize = 12
+keywordBox.TextXAlignment = Enum.TextXAlignment.Left
+keywordBox.TextColor3 = COLORS.text
+keywordBox.Parent = window
 
--- Cars page
-local carsList = makeScrollingFrame(carsPage)
-carsList.Size = UDim2.new(1, 0, 1, 0)
+local keywordCorner = Instance.new("UICorner")
+keywordCorner.CornerRadius = UDim.new(0, 7)
+keywordCorner.Parent = keywordBox
 
--- Log page
-local copyListButton = Instance.new("TextButton")
-copyListButton.Name = "CopyListButton"
-copyListButton.Text = "Copy list"
-copyListButton.Position = UDim2.fromOffset(0, 0)
-copyListButton.Size = UDim2.fromOffset(132, 26)
-copyListButton.BackgroundColor3 = COLORS.surface
-copyListButton.BorderSizePixel = 0
-copyListButton.AutoButtonColor = false
-copyListButton.Font = Enum.Font.GothamBold
-copyListButton.TextSize = 12
-copyListButton.TextColor3 = COLORS.text
-copyListButton.Parent = logPage
+local keywordPad = Instance.new("UIPadding")
+keywordPad.PaddingLeft = UDim.new(0, 8)
+keywordPad.PaddingRight = UDim.new(0, 8)
+keywordPad.Parent = keywordBox
 
-local copyListCorner = Instance.new("UICorner")
-copyListCorner.CornerRadius = UDim.new(0, 8)
-copyListCorner.Parent = copyListButton
+-- List
+local list = Instance.new("ScrollingFrame")
+list.Name = "List"
+list.Position = UDim2.fromOffset(10, 88)
+list.Size = UDim2.new(1, -20, 1, -126)
+list.BackgroundColor3 = COLORS.list
+list.BorderSizePixel = 0
+list.ScrollBarThickness = 3
+list.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 105)
+list.CanvasSize = UDim2.new()
+list.Parent = window
 
-local copyLuaButton = Instance.new("TextButton")
-copyLuaButton.Name = "CopyLuaButton"
-copyLuaButton.Text = "Copy Lua"
-copyLuaButton.Position = UDim2.fromOffset(138, 0)
-copyLuaButton.Size = UDim2.fromOffset(132, 26)
-copyLuaButton.BackgroundColor3 = COLORS.surface
-copyLuaButton.BorderSizePixel = 0
-copyLuaButton.AutoButtonColor = false
-copyLuaButton.Font = Enum.Font.GothamBold
-copyLuaButton.TextSize = 12
-copyLuaButton.TextColor3 = COLORS.text
-copyLuaButton.Parent = logPage
+local listCorner = Instance.new("UICorner")
+listCorner.CornerRadius = UDim.new(0, 10)
+listCorner.Parent = list
 
-local copyLuaCorner = Instance.new("UICorner")
-copyLuaCorner.CornerRadius = UDim.new(0, 8)
-copyLuaCorner.Parent = copyLuaButton
+local listPadding = Instance.new("UIPadding")
+listPadding.PaddingTop = UDim.new(0, 5)
+listPadding.PaddingBottom = UDim.new(0, 5)
+listPadding.PaddingLeft = UDim.new(0, 5)
+listPadding.PaddingRight = UDim.new(0, 5)
+listPadding.Parent = list
 
-local logList = makeScrollingFrame(logPage)
-logList.Position = UDim2.fromOffset(0, 32)
-logList.Size = UDim2.new(1, 0, 1, -32)
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 3)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = list
 
--- Alerts page
-local copyAlertsButton = Instance.new("TextButton")
-copyAlertsButton.Name = "CopyAlertsButton"
-copyAlertsButton.Text = "Copy all"
-copyAlertsButton.Position = UDim2.fromOffset(0, 0)
-copyAlertsButton.Size = UDim2.fromOffset(96, 26)
-copyAlertsButton.BackgroundColor3 = COLORS.surface
-copyAlertsButton.BorderSizePixel = 0
-copyAlertsButton.AutoButtonColor = false
-copyAlertsButton.Font = Enum.Font.GothamBold
-copyAlertsButton.TextSize = 12
-copyAlertsButton.TextColor3 = COLORS.text
-copyAlertsButton.Parent = alertsPage
+listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	list.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 10)
+end)
 
-local copyAlertsCorner = Instance.new("UICorner")
-copyAlertsCorner.CornerRadius = UDim.new(0, 8)
-copyAlertsCorner.Parent = copyAlertsButton
+-- Status
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Name = "Status"
+statusLabel.Text = "Watching remote traffic for jobs…"
+statusLabel.Position = UDim2.new(0, 10, 1, -32)
+statusLabel.Size = UDim2.new(1, -20, 0, 24)
+statusLabel.BackgroundColor3 = COLORS.surface
+statusLabel.BackgroundTransparency = 0.35
+statusLabel.BorderSizePixel = 0
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 11
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+statusLabel.TextColor3 = COLORS.muted
+statusLabel.Parent = window
 
-local clearAlertsButton = Instance.new("TextButton")
-clearAlertsButton.Name = "ClearAlertsButton"
-clearAlertsButton.Text = "Clear"
-clearAlertsButton.Position = UDim2.fromOffset(102, 0)
-clearAlertsButton.Size = UDim2.fromOffset(96, 26)
-clearAlertsButton.BackgroundColor3 = COLORS.surface
-clearAlertsButton.BorderSizePixel = 0
-clearAlertsButton.AutoButtonColor = false
-clearAlertsButton.Font = Enum.Font.GothamBold
-clearAlertsButton.TextSize = 12
-clearAlertsButton.TextColor3 = COLORS.muted
-clearAlertsButton.Parent = alertsPage
+local statusCorner = Instance.new("UICorner")
+statusCorner.CornerRadius = UDim.new(0, 8)
+statusCorner.Parent = statusLabel
 
-local clearAlertsCorner = Instance.new("UICorner")
-clearAlertsCorner.CornerRadius = UDim.new(0, 8)
-clearAlertsCorner.Parent = clearAlertsButton
+local statusPad = Instance.new("UIPadding")
+statusPad.PaddingLeft = UDim.new(0, 10)
+statusPad.PaddingRight = UDim.new(0, 10)
+statusPad.Parent = statusLabel
 
-local alertsList = makeScrollingFrame(alertsPage)
-alertsList.Position = UDim2.fromOffset(0, 32)
-alertsList.Size = UDim2.new(1, 0, 1, -32)
-
--- Hover readout
-local hoverLabel = Instance.new("TextLabel")
-hoverLabel.Name = "HoverReadout"
-hoverLabel.Text = "Hovering: —"
-hoverLabel.Position = UDim2.new(0, 10, 1, -32)
-hoverLabel.Size = UDim2.new(1, -20, 0, 24)
-hoverLabel.BackgroundColor3 = COLORS.surface
-hoverLabel.BackgroundTransparency = 0.35
-hoverLabel.BorderSizePixel = 0
-hoverLabel.Font = Enum.Font.Gotham
-hoverLabel.TextSize = 12
-hoverLabel.TextXAlignment = Enum.TextXAlignment.Left
-hoverLabel.TextTruncate = Enum.TextTruncate.AtEnd
-hoverLabel.TextColor3 = COLORS.muted
-hoverLabel.Parent = window
-
-local hoverCorner = Instance.new("UICorner")
-hoverCorner.CornerRadius = UDim.new(0, 8)
-hoverCorner.Parent = hoverLabel
-
-local hoverPadding = Instance.new("UIPadding")
-hoverPadding.PaddingLeft = UDim.new(0, 10)
-hoverPadding.PaddingRight = UDim.new(0, 10)
-hoverPadding.Parent = hoverLabel
-
--- Minimized pill
+-- Pill
 local pill = Instance.new("Frame")
 pill.Name = "Minimized"
 pill.Position = window.Position
@@ -416,9 +347,9 @@ pillDotCorner.CornerRadius = UDim.new(1, 0)
 pillDotCorner.Parent = pillDot
 
 local pillTitle = Instance.new("TextLabel")
-pillTitle.Text = "Junkyard Cars"
+pillTitle.Text = "Job Sniper"
 pillTitle.Position = UDim2.fromOffset(32, 8)
-pillTitle.Size = UDim2.new(0, 110, 0, 16)
+pillTitle.Size = UDim2.new(0, 100, 0, 16)
 pillTitle.BackgroundTransparency = 1
 pillTitle.Font = Enum.Font.GothamBold
 pillTitle.TextSize = 13
@@ -427,9 +358,9 @@ pillTitle.TextColor3 = COLORS.text
 pillTitle.Parent = pill
 
 local pillCount = Instance.new("TextLabel")
-pillCount.Text = "0 cars"
+pillCount.Text = "0 jobs"
 pillCount.Position = UDim2.fromOffset(32, 24)
-pillCount.Size = UDim2.new(0, 110, 0, 14)
+pillCount.Size = UDim2.new(0, 100, 0, 14)
 pillCount.BackgroundTransparency = 1
 pillCount.Font = Enum.Font.Gotham
 pillCount.TextSize = 11
@@ -454,311 +385,66 @@ local openCorner = Instance.new("UICorner")
 openCorner.CornerRadius = UDim.new(0, 6)
 openCorner.Parent = openButton
 
--- Hover highlight (cars only)
-local hoverHighlight = Instance.new("Highlight")
-hoverHighlight.Name = "JunkyardHighlight"
-hoverHighlight.FillColor = COLORS.accent
-hoverHighlight.FillTransparency = 0.75
-hoverHighlight.OutlineColor = COLORS.accent
-hoverHighlight.OutlineTransparency = 0.2
-hoverHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-hoverHighlight.Enabled = false
-hoverHighlight.Parent = workspace
-
 -- State
-local cars = {}
-local allModels = {}
-local carsByRaw = {}
-local logRowsByRaw = {}
-local currentHoverName = nil
-local lastHoverName = nil
-local carsFolder = nil
+local jobs = {}
+local jobIndex = {}
+local autoAccept = false
+local minPrice = 0
+local keyword = ""
+local lastAccept = 0
+local consecutiveFailures = 0
 local minimized = false
-local mouseOverWindow = false
-local activeTab = "cars"
+local unreadJobs = 0
+local running = true
+local acceptRemote = nil
+local watchedEvents = {}
 
-local alerts = {}
-local unreadAlerts = 0
+local acceptJob
+local tryAutoAccept
 
 -- Functions
-local function updateCounts()
-	local n = #cars
-	local suffix = (n == 1) and " car" or " cars"
-	countLabel.Text = n .. suffix .. " found"
-	pillCount.Text = n .. suffix
-	carsTab.Text = "Cars (" .. n .. ")"
-	logTab.Text = "Log (" .. #allModels .. ")"
+local function setStatus(text, color)
+	statusLabel.Text = text
+	statusLabel.TextColor3 = color or COLORS.muted
 end
 
-local function applyRowHover(raw)
-	if currentHoverName then
-		local oldCar = carsByRaw[currentHoverName]
-		if oldCar then
-			oldCar.BackgroundColor3 = COLORS.surface
-			oldCar.BackgroundTransparency = 0.15
-		end
-		local oldLog = logRowsByRaw[currentHoverName]
-		if oldLog then
-			oldLog.BackgroundColor3 = COLORS.surface
-			oldLog.BackgroundTransparency = 0.15
+local function updateHeader()
+	local n = #jobs
+	local accepted = 0
+	for _, job in ipairs(jobs) do
+		if job.status == "accepted" then
+			accepted += 1
 		end
 	end
 
-	currentHoverName = raw
+	subtitle.Text = n .. (n == 1 and " job" or " jobs")
+		.. (accepted > 0 and (" · " .. accepted .. " accepted") or "")
+		.. " · Auto " .. (autoAccept and "ON" or "OFF")
 
-	if raw then
-		local carRow = carsByRaw[raw]
-		if carRow then
-			carRow.BackgroundColor3 = COLORS.accent
-			carRow.BackgroundTransparency = 0.55
-		end
-		local logRow = logRowsByRaw[raw]
-		if logRow then
-			logRow.BackgroundColor3 = COLORS.accent
-			logRow.BackgroundTransparency = 0.55
-		end
+	if unreadJobs > 0 then
+		pillCount.Text = unreadJobs .. " new"
+		pillDot.BackgroundColor3 = COLORS.alert
+	else
+		pillCount.Text = n .. (n == 1 and " job" or " jobs")
+		pillDot.BackgroundColor3 = COLORS.live
 	end
 end
 
-local function rebuildCarsRows()
-	for _, child in ipairs(carsList:GetChildren()) do
-		if child:IsA("Frame") or child:IsA("TextLabel") then
-			child:Destroy()
-		end
+local function updateAutoButton()
+	if autoAccept then
+		autoButton.Text = "Auto: ON"
+		autoButton.BackgroundColor3 = COLORS.accent
+		autoButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+	else
+		autoButton.Text = "Auto: OFF"
+		autoButton.BackgroundColor3 = COLORS.surface
+		autoButton.TextColor3 = COLORS.text
 	end
-
-	carsByRaw = {}
-
-	if #cars == 0 then
-		currentHoverName = nil
-		local empty = Instance.new("TextLabel")
-		empty.Size = UDim2.new(1, 0, 0, 80)
-		empty.BackgroundTransparency = 1
-		empty.Font = Enum.Font.Gotham
-		empty.TextSize = 13
-		empty.TextColor3 = COLORS.muted
-		empty.TextWrapped = true
-		empty.TextYAlignment = Enum.TextYAlignment.Center
-		empty.Text = "No junkyard cars loaded.\nWalk near the junkyard."
-		empty.Parent = carsList
-		return
-	end
-
-	for index, entry in ipairs(cars) do
-		local row = Instance.new("Frame")
-		row.LayoutOrder = index
-		row.Size = UDim2.new(1, 0, 0, 26)
-		row.BackgroundColor3 = COLORS.surface
-		row.BackgroundTransparency = 0.15
-		row.BorderSizePixel = 0
-		row.Parent = carsList
-
-		local rowCorner = Instance.new("UICorner")
-		rowCorner.CornerRadius = UDim.new(0, 7)
-		rowCorner.Parent = row
-
-		local rowDot = Instance.new("Frame")
-		rowDot.Position = UDim2.fromOffset(10, 10)
-		rowDot.Size = UDim2.fromOffset(6, 6)
-		rowDot.BackgroundColor3 = COLORS.accent
-		rowDot.BorderSizePixel = 0
-		rowDot.Parent = row
-
-		local rowDotCorner = Instance.new("UICorner")
-		rowDotCorner.CornerRadius = UDim.new(1, 0)
-		rowDotCorner.Parent = rowDot
-
-		local nameLabel = Instance.new("TextLabel")
-		nameLabel.Position = UDim2.fromOffset(24, 0)
-		nameLabel.Size = UDim2.new(1, -34, 1, 0)
-		nameLabel.BackgroundTransparency = 1
-		nameLabel.Font = Enum.Font.Gotham
-		nameLabel.TextSize = 13
-		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
-		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		nameLabel.TextColor3 = COLORS.text
-		nameLabel.Text = entry.name
-		nameLabel.Parent = row
-
-		carsByRaw[entry.raw] = row
-	end
-
-	applyRowHover(currentHoverName)
-end
-
-local function rebuildLogRows()
-	for _, child in ipairs(logList:GetChildren()) do
-		if child:IsA("Frame") or child:IsA("TextLabel") then
-			child:Destroy()
-		end
-	end
-
-	logRowsByRaw = {}
-
-	if #allModels == 0 then
-		local empty = Instance.new("TextLabel")
-		empty.Size = UDim2.new(1, 0, 0, 80)
-		empty.BackgroundTransparency = 1
-		empty.Font = Enum.Font.Gotham
-		empty.TextSize = 13
-		empty.TextColor3 = COLORS.muted
-		empty.TextWrapped = true
-		empty.TextYAlignment = Enum.TextYAlignment.Center
-		empty.Text = "Nothing logged yet.\nWalk near the junkyard."
-		empty.Parent = logList
-		return
-	end
-
-	for index, entry in ipairs(allModels) do
-		local row = Instance.new("Frame")
-		row.LayoutOrder = index
-		row.Size = UDim2.new(1, 0, 0, 36)
-		row.BackgroundColor3 = COLORS.surface
-		row.BackgroundTransparency = 0.15
-		row.BorderSizePixel = 0
-		row.Parent = logList
-
-		local rowCorner = Instance.new("UICorner")
-		rowCorner.CornerRadius = UDim.new(0, 7)
-		rowCorner.Parent = row
-
-		local nameLabel = Instance.new("TextLabel")
-		nameLabel.Position = UDim2.fromOffset(10, 3)
-		nameLabel.Size = UDim2.new(1, -20, 0, 14)
-		nameLabel.BackgroundTransparency = 1
-		nameLabel.Font = Enum.Font.GothamBold
-		nameLabel.TextSize = 12
-		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
-		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		nameLabel.TextColor3 = COLORS.text
-		nameLabel.Text = entry.name
-		nameLabel.Parent = row
-
-		local pathLabel = Instance.new("TextLabel")
-		pathLabel.Position = UDim2.fromOffset(10, 18)
-		pathLabel.Size = UDim2.new(1, -20, 0, 14)
-		pathLabel.BackgroundTransparency = 1
-		pathLabel.Font = Enum.Font.Code
-		pathLabel.TextSize = 10
-		pathLabel.TextXAlignment = Enum.TextXAlignment.Left
-		pathLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		pathLabel.TextColor3 = COLORS.muted
-		pathLabel.Text = entry.path
-		pathLabel.Parent = row
-
-		logRowsByRaw[entry.raw] = row
-	end
-
-	applyRowHover(currentHoverName)
-end
-
-local function sameModels(a, b)
-	if #a ~= #b then
-		return false
-	end
-	for i = 1, #a do
-		if a[i] ~= b[i] then
-			return false
-		end
-	end
-	return true
-end
-
-local function findCarsFolder()
-	for _, instance in ipairs(workspace:GetDescendants()) do
-		if instance.Name:lower() == "cars" and instance.Parent then
-			if instance.Parent.Name:lower():find("_junkyard", 1, true) then
-				return instance
-			end
-		end
-	end
-	return nil
-end
-
-local function refreshCarsFolder()
-	if carsFolder and carsFolder.Parent and carsFolder:IsDescendantOf(workspace) then
-		return
-	end
-	carsFolder = findCarsFolder()
-end
-
-local function scanCars()
-	refreshCarsFolder()
-
-	local found = {}
-
-	if carsFolder then
-		for _, child in ipairs(carsFolder:GetChildren()) do
-			if child:IsA("Model") and child.Name:lower():find("^junkyard_") then
-				table.insert(found, child)
-			end
-		end
-	end
-
-	table.sort(found, function(a, b)
-		return a.Name:lower() < b.Name:lower()
-	end)
-
-	local rawNames = {}
-	for _, model in ipairs(found) do
-		table.insert(rawNames, model.Name)
-	end
-
-	local currentRaw = {}
-	for _, entry in ipairs(cars) do
-		table.insert(currentRaw, entry.raw)
-	end
-
-	local seen = {}
-	local newCars = {}
-	for _, model in ipairs(found) do
-		local display = carName(model.Name)
-		local key = display:lower()
-		if not seen[key] then
-			seen[key] = true
-			table.insert(newCars, { model = model, raw = model.Name, name = display })
-		end
-	end
-
-	table.sort(newCars, function(a, b)
-		return a.name:lower() < b.name:lower()
-	end)
-
-	local newCarsRaw = {}
-	for _, entry in ipairs(newCars) do
-		table.insert(newCarsRaw, entry.raw)
-	end
-
-	local newLog = {}
-	for _, model in ipairs(found) do
-		table.insert(newLog, {
-			raw = model.Name,
-			name = carName(model.Name),
-			path = displayPath(model),
-		})
-	end
-
-	if not sameModels(newCarsRaw, currentRaw) then
-		cars = newCars
-		rebuildCarsRows()
-	end
-
-	local oldLogRaw = {}
-	for _, e in ipairs(allModels) do
-		table.insert(oldLogRaw, e.raw)
-	end
-
-	if not sameModels(rawNames, oldLogRaw) then
-		allModels = newLog
-		rebuildLogRows()
-	end
-
-	updateCounts()
+	updateHeader()
 end
 
 local function setMinimized(value)
 	minimized = value
-	mouseOverWindow = false
 
 	if value then
 		pill.Position = window.Position
@@ -768,114 +454,330 @@ local function setMinimized(value)
 		window.Position = pill.Position
 		window.Visible = true
 		pill.Visible = false
+		unreadJobs = 0
+		updateHeader()
 	end
 end
 
-local function updateAlertsTabLabel()
-	local label = "Alerts (" .. #alerts .. ")"
-	if unreadAlerts > 0 then
-		label = "• " .. label
+local function passesFilter(job)
+	if job.price < minPrice then
+		return false
 	end
-	alertsTab.Text = label
+	if keyword ~= "" then
+		local haystack = (job.name .. " " .. job.rarity):lower()
+		if not haystack:find(keyword, 1, true) then
+			return false
+		end
+	end
+	return true
 end
 
-local function rebuildAlertsRows()
-	for _, child in ipairs(alertsList:GetChildren()) do
-		if child:IsA("TextLabel") then
+local function statusSuffix(job)
+	if job.status == "sending" then
+		return "  ·  sending…"
+	elseif job.status == "accepted" then
+		return "  ·  ✓ accepted"
+	elseif job.status == "failed" then
+		return "  ·  ✕ " .. (job.reason or "failed")
+	end
+	return ""
+end
+
+local function rowColors(job)
+	if job.status == "accepted" then
+		return COLORS.live, 0.82
+	elseif job.status == "failed" then
+		return COLORS.danger, 0.82
+	elseif job.status == "sending" then
+		return COLORS.accent, 0.65
+	end
+	return COLORS.surface, 0.15
+end
+
+local function rebuildRows()
+	for _, child in ipairs(list:GetChildren()) do
+		if child:IsA("TextButton") or child:IsA("TextLabel") then
 			child:Destroy()
 		end
 	end
 
-	if #alerts == 0 then
+	if #jobs == 0 then
 		local empty = Instance.new("TextLabel")
-		empty.Size = UDim2.new(1, 0, 0, 80)
+		empty.Size = UDim2.new(1, 0, 0, 100)
 		empty.BackgroundTransparency = 1
 		empty.Font = Enum.Font.Gotham
-		empty.TextSize = 13
+		empty.TextSize = 12
 		empty.TextColor3 = COLORS.muted
 		empty.TextWrapped = true
 		empty.TextYAlignment = Enum.TextYAlignment.Center
-		empty.Text = "No alerts yet.\nWaiting for server messages."
-		empty.Parent = alertsList
+		empty.Text = "No jobs discovered yet.\n\nOpen the job board in-game once — the sniper watches every remote for UUIDs."
+		empty.Parent = list
 		return
 	end
 
-	for index, entry in ipairs(alerts) do
-		local row = Instance.new("TextLabel")
+	for index, job in ipairs(jobs) do
+		local row = Instance.new("TextButton")
 		row.LayoutOrder = index
-		row.Size = UDim2.new(1, 0, 0, 0)
-		row.AutomaticSize = Enum.AutomaticSize.Y
-		row.BackgroundColor3 = COLORS.surface
-		row.BackgroundTransparency = 0.15
+		row.Size = UDim2.new(1, 0, 0, 32)
 		row.BorderSizePixel = 0
-		row.Font = Enum.Font.Gotham
-		row.TextSize = 12
-		row.TextWrapped = true
-		row.TextXAlignment = Enum.TextXAlignment.Left
-		row.TextYAlignment = Enum.TextYAlignment.Top
-		row.TextColor3 = COLORS.text
-		row.Text = entry.text
-		row.Parent = alertsList
+		row.AutoButtonColor = false
+		row.Text = ""
+		row.Parent = list
+
+		local background, transparency = rowColors(job)
+		row.BackgroundColor3 = background
+		row.BackgroundTransparency = transparency
 
 		local rowCorner = Instance.new("UICorner")
 		rowCorner.CornerRadius = UDim.new(0, 7)
 		rowCorner.Parent = row
 
 		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0, 6)
-		pad.PaddingBottom = UDim.new(0, 6)
-		pad.PaddingLeft = UDim.new(0, 8)
-		pad.PaddingRight = UDim.new(0, 8)
+		pad.PaddingLeft = UDim.new(0, 9)
+		pad.PaddingRight = UDim.new(0, 9)
 		pad.Parent = row
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.Gotham
+		label.TextSize = 12
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.TextColor3 = (job.status == "failed") and Color3.fromRGB(255, 200, 200)
+			or (job.status == "accepted") and Color3.fromRGB(210, 255, 225)
+			or COLORS.text
+		label.Text = job.name
+			.. (job.rarity ~= "" and ("  ·  " .. job.rarity) or "")
+			.. "  ·  $" .. formatPrice(job.price)
+			.. statusSuffix(job)
+		label.Parent = row
+
+		if job.status == "pending" then
+			row.MouseEnter:Connect(function()
+				row.BackgroundColor3 = COLORS.surfaceHover
+				row.BackgroundTransparency = 0
+			end)
+			row.MouseLeave:Connect(function()
+				row.BackgroundColor3 = COLORS.surface
+				row.BackgroundTransparency = 0.15
+			end)
+			row.MouseButton1Click:Connect(function()
+				acceptJob(job)
+			end)
+		end
 	end
 end
 
-local function pushAlert(text)
-	table.insert(alerts, 1, {
-		text = text,
-		time = os.date("%H:%M:%S"),
-	})
-
-	while #alerts > MAX_ALERTS do
-		table.remove(alerts)
-	end
-
-	if activeTab ~= "alerts" then
-		unreadAlerts += 1
-	end
-
-	rebuildAlertsRows()
-	updateAlertsTabLabel()
-	print("[Junkyard] alert:", text)
-end
-
-local function setTab(tab)
-	activeTab = tab
-
-	carsPage.Visible = tab == "cars"
-	logPage.Visible = tab == "log"
-	alertsPage.Visible = tab == "alerts"
-
-	local function style(button, active)
-		if active then
-			button.BackgroundColor3 = COLORS.accent
-			button.TextColor3 = Color3.fromRGB(255, 255, 255)
-		else
-			button.BackgroundColor3 = COLORS.surface
-			button.TextColor3 = COLORS.muted
+local function addJobFrom(uuid, record, source)
+	local name, price, rarity = "?", 0, ""
+	if type(record) == "table" then
+		local n = pickField(record, NAME_KEYS)
+		if n then
+			name = tostring(n)
+		end
+		local p = pickField(record, PRICE_KEYS)
+		if p then
+			price = tonumber(p) or 0
+		end
+		local r = pickField(record, RARITY_KEYS)
+		if r then
+			rarity = tostring(r)
 		end
 	end
 
-	style(carsTab, tab == "cars")
-	style(logTab, tab == "log")
-	style(alertsTab, tab == "alerts")
+	local existingJob = jobIndex[uuid]
+	if existingJob then
+		local changed = false
+		if existingJob.name == "?" and name ~= "?" then
+			existingJob.name = name
+			changed = true
+		end
+		if existingJob.price == 0 and price > 0 then
+			existingJob.price = price
+			changed = true
+		end
+		if existingJob.rarity == "" and rarity ~= "" then
+			existingJob.rarity = rarity
+			changed = true
+		end
+		if changed then
+			rebuildRows()
+		end
+		return
+	end
 
-	if tab == "alerts" then
-		unreadAlerts = 0
-		updateAlertsTabLabel()
+	local job = {
+		uuid = uuid,
+		name = name,
+		price = price,
+		rarity = rarity,
+		source = source or "?",
+		status = "pending",
+		time = os.date("%H:%M:%S"),
+	}
+
+	jobIndex[uuid] = job
+	table.insert(jobs, 1, job)
+
+	while #jobs > MAX_JOBS do
+		local removed = table.remove(jobs)
+		if removed then
+			jobIndex[removed.uuid] = nil
+		end
+	end
+
+	if minimized then
+		unreadJobs += 1
+	end
+
+	rebuildRows()
+	updateHeader()
+	tryAutoAccept()
+end
+
+local function scanForJobs(value, source, depth, record)
+	if depth > 8 then
+		return
+	end
+
+	local valueType = type(value)
+
+	if valueType == "string" then
+		for _, uuid in ipairs(extractUuids(value)) do
+			addJobFrom(uuid, record, source)
+		end
+		return
+	elseif valueType ~= "table" then
+		return
+	end
+
+	local directUuid = nil
+	for key, field in pairs(value) do
+		if isUuid(field) then
+			directUuid = field
+			break
+		end
+		if isUuid(key) then
+			directUuid = key
+			break
+		end
+	end
+
+	if directUuid then
+		addJobFrom(directUuid, value, source)
+	end
+
+	for _, field in pairs(value) do
+		if type(field) == "table" then
+			scanForJobs(field, source, depth + 1, value)
+		elseif type(field) == "string" then
+			for _, uuid in ipairs(extractUuids(field)) do
+				addJobFrom(uuid, value, source)
+			end
+		end
 	end
 end
 
+acceptJob = function(job)
+	if not job or job.status == "sending" or job.status == "accepted" then
+		return
+	end
+
+	if not acceptRemote then
+		setStatus("AcceptCustomerJob not found.", COLORS.danger)
+		return
+	end
+
+	job.status = "sending"
+	rebuildRows()
+	setStatus("Accepting " .. job.name .. "…", COLORS.accent)
+
+	task.spawn(function()
+		local ok, result = pcall(function()
+			return { acceptRemote:InvokeServer(job.uuid) }
+		end)
+
+		if not ok then
+			job.status = "failed"
+			job.reason = "invoke error"
+			consecutiveFailures += 1
+			setStatus("Invoke failed: " .. tostring(result), COLORS.danger)
+		else
+			local success = result[1] == true
+			local reason = result[2]
+
+			if success then
+				job.status = "accepted"
+				job.reason = nil
+				consecutiveFailures = 0
+				setStatus("Accepted " .. job.name .. " ($" .. formatPrice(job.price) .. ").", COLORS.live)
+			else
+				job.status = "failed"
+				job.reason = type(reason) == "string" and reason or "rejected"
+				consecutiveFailures += 1
+				setStatus("Rejected: " .. job.reason, COLORS.danger)
+			end
+		end
+
+		lastAccept = os.clock()
+
+		if consecutiveFailures >= 3 and autoAccept then
+			autoAccept = false
+			updateAutoButton()
+			setStatus("Auto-accept paused after 3 failures.", COLORS.alert)
+		end
+
+		rebuildRows()
+		updateHeader()
+	end)
+end
+
+tryAutoAccept = function()
+	if not autoAccept or not acceptRemote then
+		return
+	end
+
+	if os.clock() - lastAccept < ACCEPT_COOLDOWN then
+		return
+	end
+
+	for _, job in ipairs(jobs) do
+		if job.status == "pending" and passesFilter(job) then
+			acceptJob(job)
+			return
+		end
+	end
+end
+
+local function resolveAcceptRemote()
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local functions = remotes and remotes:FindFirstChild("Functions")
+	local remote = functions and functions:FindFirstChild("AcceptCustomerJob")
+	if remote and remote:IsA("RemoteFunction") then
+		acceptRemote = remote
+		return true
+	end
+	return false
+end
+
+local function watchRemoteEvent(object)
+	if watchedEvents[object] then
+		return
+	end
+	if not (object:IsA("RemoteEvent") or object:IsA("UnreliableRemoteEvent")) then
+		return
+	end
+
+	watchedEvents[object] = true
+	object.OnClientEvent:Connect(function(...)
+		for i = 1, select("#", ...) do
+			pcall(scanForJobs, select(i, ...), object:GetFullName(), 0)
+		end
+	end)
+end
+
+-- Copy overlay fallback
 local function showTextOverlay(text)
 	local overlay = Instance.new("Frame")
 	overlay.Name = "CopyOverlay"
@@ -893,7 +795,7 @@ local function showTextOverlay(text)
 	box.BorderSizePixel = 0
 	box.TextColor3 = COLORS.text
 	box.Font = Enum.Font.Code
-	box.TextSize = 11
+	box.TextSize = 10
 	box.TextWrapped = true
 	box.MultiLine = true
 	box.ClearTextOnFocus = false
@@ -906,18 +808,6 @@ local function showTextOverlay(text)
 	local boxCorner = Instance.new("UICorner")
 	boxCorner.CornerRadius = UDim.new(0, 8)
 	boxCorner.Parent = box
-
-	local hint = Instance.new("TextLabel")
-	hint.AnchorPoint = Vector2.new(0.5, 0.5)
-	hint.Position = UDim2.new(0.5, 0, 1, -52)
-	hint.Size = UDim2.new(1, -20, 0, 14)
-	hint.BackgroundTransparency = 1
-	hint.Font = Enum.Font.Gotham
-	hint.TextSize = 10
-	hint.TextColor3 = COLORS.muted
-	hint.Text = "Click the text, Ctrl+A, then Ctrl+C"
-	hint.ZIndex = 21
-	hint.Parent = overlay
 
 	local close = Instance.new("TextButton")
 	close.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -948,7 +838,7 @@ local function copyText(text, button, defaultLabel)
 	end)
 
 	if ok then
-		button.Text = "Copied"
+		button.Text = "✓"
 		task.delay(1.2, function()
 			button.Text = defaultLabel
 		end)
@@ -1006,72 +896,6 @@ UserInputService.InputChanged:Connect(function(input)
 	)
 end)
 
--- Window hover tracking
-window.MouseEnter:Connect(function()
-	mouseOverWindow = true
-end)
-
-window.MouseLeave:Connect(function()
-	mouseOverWindow = false
-end)
-
-pill.MouseEnter:Connect(function()
-	mouseOverWindow = true
-end)
-
-pill.MouseLeave:Connect(function()
-	mouseOverWindow = false
-end)
-
--- Live hover readout
-RunService.RenderStepped:Connect(function()
-	if mouseOverWindow then
-		return
-	end
-
-	local part = mouse.Target
-	local model = nil
-	if part and not part:IsA("Terrain") then
-		model = part:FindFirstAncestorOfClass("Model") or part
-	end
-
-	local character = player.Character
-	if model and character and (model == character or model:IsDescendantOf(character)) then
-		model = nil
-	end
-
-	local raw = model and model.Name or nil
-	if raw == lastHoverName then
-		return
-	end
-	lastHoverName = raw
-
-	if not model then
-		hoverLabel.Text = "Hovering: —"
-		hoverLabel.TextColor3 = COLORS.muted
-		applyRowHover(nil)
-		hoverHighlight.Enabled = false
-		hoverHighlight.Adornee = nil
-		return
-	end
-
-	local isCar = carsByRaw[raw] ~= nil
-
-	if isCar then
-		hoverLabel.Text = "Hovering: " .. carName(raw)
-		hoverLabel.TextColor3 = COLORS.accent
-		hoverHighlight.Adornee = model
-		hoverHighlight.Enabled = true
-	else
-		hoverLabel.Text = "Hovering: " .. raw
-		hoverLabel.TextColor3 = COLORS.text
-		hoverHighlight.Enabled = false
-		hoverHighlight.Adornee = nil
-	end
-
-	applyRowHover(isCar and raw or nil)
-end)
-
 -- Hover styles
 local function addHover(button, normal, hover, normalText, hoverText)
 	button.MouseEnter:Connect(function()
@@ -1088,32 +912,36 @@ local function addHover(button, normal, hover, normalText, hoverText)
 	end)
 end
 
+addHover(copyButton, COLORS.surface, COLORS.surfaceHover, COLORS.muted, COLORS.text)
 addHover(minimizeButton, COLORS.surface, COLORS.surfaceHover, COLORS.muted, COLORS.text)
 addHover(closeButton, COLORS.surface, COLORS.danger, COLORS.muted, Color3.fromRGB(255, 255, 255))
 addHover(openButton, COLORS.accent, COLORS.accentHover)
-addHover(copyListButton, COLORS.surface, COLORS.surfaceHover)
-addHover(copyLuaButton, COLORS.surface, COLORS.surfaceHover)
-addHover(copyAlertsButton, COLORS.surface, COLORS.surfaceHover)
-addHover(clearAlertsButton, COLORS.surface, COLORS.surfaceHover, COLORS.muted, COLORS.text)
-
-local function addTabHover(button, tabName)
-	button.MouseEnter:Connect(function()
-		if activeTab ~= tabName then
-			button.BackgroundColor3 = COLORS.surfaceHover
-		end
-	end)
-	button.MouseLeave:Connect(function()
-		if activeTab ~= tabName then
-			button.BackgroundColor3 = COLORS.surface
-		end
-	end)
-end
-
-addTabHover(carsTab, "cars")
-addTabHover(logTab, "log")
-addTabHover(alertsTab, "alerts")
 
 -- Events
+autoButton.MouseButton1Click:Connect(function()
+	autoAccept = not autoAccept
+	consecutiveFailures = 0
+	updateAutoButton()
+
+	if autoAccept then
+		setStatus("Auto-accept ON — watching for matches.", COLORS.accent)
+		tryAutoAccept()
+	else
+		setStatus("Auto-accept OFF.")
+	end
+end)
+
+priceBox:GetPropertyChangedSignal("Text"):Connect(function()
+	local cleaned = priceBox.Text:gsub("[^%d%.]", "")
+	minPrice = tonumber(cleaned) or 0
+	tryAutoAccept()
+end)
+
+keywordBox:GetPropertyChangedSignal("Text"):Connect(function()
+	keyword = (keywordBox.Text:gsub("^%s+", ""):gsub("%s+$", "")):lower()
+	tryAutoAccept()
+end)
+
 minimizeButton.MouseButton1Click:Connect(function()
 	setMinimized(true)
 end)
@@ -1123,113 +951,104 @@ openButton.MouseButton1Click:Connect(function()
 end)
 
 closeButton.MouseButton1Click:Connect(function()
+	running = false
 	gui:Destroy()
 	pcall(function()
 		script:Disable()
 	end)
 end)
 
-carsTab.MouseButton1Click:Connect(function()
-	setTab("cars")
-end)
-
-logTab.MouseButton1Click:Connect(function()
-	setTab("log")
-end)
-
-alertsTab.MouseButton1Click:Connect(function()
-	setTab("alerts")
-end)
-
-copyListButton.MouseButton1Click:Connect(function()
-	if #allModels == 0 then
+copyButton.MouseButton1Click:Connect(function()
+	if #jobs == 0 then
 		return
 	end
 
 	local lines = {}
-	for _, entry in ipairs(allModels) do
-		table.insert(lines, entry.name .. " | " .. entry.path)
+	for _, job in ipairs(jobs) do
+		table.insert(lines, table.concat({
+			job.name,
+			"$" .. formatPrice(job.price),
+			job.rarity ~= "" and job.rarity or "-",
+			job.uuid,
+			job.status,
+			job.source,
+		}, " | "))
 	end
 
-	copyText(table.concat(lines, "\n"), copyListButton, "Copy list")
-end)
-
-copyLuaButton.MouseButton1Click:Connect(function()
-	if #cars == 0 then
-		return
-	end
-
-	local lines = { "local JUNKYARD_CARS = {" }
-	for _, entry in ipairs(cars) do
-		table.insert(lines, '\t"' .. entry.name .. '",')
-	end
-	table.insert(lines, "}")
-
-	copyText(table.concat(lines, "\n"), copyLuaButton, "Copy Lua")
-end)
-
-copyAlertsButton.MouseButton1Click:Connect(function()
-	if #alerts == 0 then
-		return
-	end
-
-	local lines = {}
-	for _, entry in ipairs(alerts) do
-		table.insert(lines, "[" .. entry.time .. "] " .. entry.text)
-	end
-
-	copyText(table.concat(lines, "\n"), copyAlertsButton, "Copy all")
-end)
-
-clearAlertsButton.MouseButton1Click:Connect(function()
-	alerts = {}
-	unreadAlerts = 0
-	rebuildAlertsRows()
-	updateAlertsTabLabel()
+	copyText(table.concat(lines, "\n"), copyButton, "Copy")
 end)
 
 -- Initial state
-setTab("cars")
-scanCars()
-updateCounts()
-rebuildAlertsRows()
-updateAlertsTabLabel()
+updateAutoButton()
+rebuildRows()
+updateHeader()
 
--- Capture the server's system chat remote
-task.spawn(function()
-	local ok, remote = pcall(function()
+if not resolveAcceptRemote() then
+	task.spawn(function()
 		local remotes = ReplicatedStorage:WaitForChild("Remotes", 30)
-		local events = remotes and remotes:WaitForChild("Events", 30)
-		return events and events:WaitForChild("ShowSystemChatMsg", 30)
-	end)
-
-	if not ok or not remote then
-		warn("[Junkyard] ShowSystemChatMsg not found")
-		return
-	end
-
-	if not (remote:IsA("RemoteEvent") or remote:IsA("UnreliableRemoteEvent")) then
-		warn("[Junkyard] ShowSystemChatMsg is not a RemoteEvent")
-		return
-	end
-
-	remote.OnClientEvent:Connect(function(...)
-		local text = formatAlert(...)
-		if text ~= "" then
-			pushAlert(text)
+		local functions = remotes and remotes:WaitForChild("Functions", 30)
+		local remote = functions and functions:WaitForChild("AcceptCustomerJob", 30)
+		if remote and remote:IsA("RemoteFunction") then
+			acceptRemote = remote
+			setStatus("AcceptCustomerJob ready.")
+		else
+			setStatus("AcceptCustomerJob not found.", COLORS.danger)
 		end
 	end)
+end
 
-	print("[Junkyard] alert hook ready")
+-- Watch all remote events for job payloads
+for _, object in ipairs(ReplicatedStorage:GetDescendants()) do
+	pcall(watchRemoteEvent, object)
+end
+
+ReplicatedStorage.DescendantAdded:Connect(function(object)
+	pcall(watchRemoteEvent, object)
 end)
 
+-- Watch all RemoteFunction calls + results
 task.spawn(function()
-	while true do
-		task.wait(2)
-		if not gui.Parent then
-			break
+	if not (hookmetamethod and getnamecallmethod) then
+		warn("[Sniper] namecall hook unavailable")
+		return
+	end
+
+	local ok = pcall(function()
+		local old
+		old = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+
+			if method == "InvokeServer"
+				and typeof(self) == "Instance"
+				and self.ClassName == "RemoteFunction" then
+				local args = { ... }
+				local results = { old(self, ...) }
+				local source = self:GetFullName()
+
+				pcall(scanForJobs, args, source, 0)
+				pcall(scanForJobs, results, source, 0)
+
+				return table.unpack(results)
+			end
+
+			return old(self, ...)
+		end)
+	end)
+
+	if ok then
+		print("[Sniper] invoke hook ready")
+	else
+		warn("[Sniper] invoke hook failed")
+	end
+end)
+
+-- Auto-accept retry loop
+task.spawn(function()
+	while running do
+		task.wait(0.25)
+		if acceptRemote then
+			tryAutoAccept()
 		end
-		scanCars()
 	end
 end)
 
