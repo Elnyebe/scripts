@@ -88,12 +88,31 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 8)
 closeCorner.Parent = closeButton
 
+-- Restore pill (shown while the window is minimized)
+local restoreButton = Instance.new("TextButton")
+restoreButton.Name = "RestoreButton"
+restoreButton.Text = "☰ Scanner"
+restoreButton.Position = UDim2.fromOffset(16, 16)
+restoreButton.Size = UDim2.fromOffset(112, 34)
+restoreButton.BackgroundColor3 = COLORS.accent
+restoreButton.BorderSizePixel = 0
+restoreButton.AutoButtonColor = false
+restoreButton.Font = Enum.Font.GothamBold
+restoreButton.TextSize = 13
+restoreButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+restoreButton.Visible = false
+restoreButton.Parent = gui
+
+local restoreCorner = Instance.new("UICorner")
+restoreCorner.CornerRadius = UDim.new(0, 8)
+restoreCorner.Parent = restoreButton
+
 -- Scan button
 local scanButton = Instance.new("TextButton")
 scanButton.Name = "ScanButton"
 scanButton.Text = "Scan"
 scanButton.Position = UDim2.fromOffset(18, 54)
-scanButton.Size = UDim2.fromOffset(260, 36)
+scanButton.Size = UDim2.fromOffset(140, 36)
 scanButton.BackgroundColor3 = COLORS.accent
 scanButton.BorderSizePixel = 0
 scanButton.AutoButtonColor = false
@@ -105,6 +124,31 @@ scanButton.Parent = window
 local scanCorner = Instance.new("UICorner")
 scanCorner.CornerRadius = UDim.new(0, 9)
 scanCorner.Parent = scanButton
+
+-- Teleport button
+local teleportButton = Instance.new("TextButton")
+teleportButton.Name = "TeleportButton"
+teleportButton.Text = "Teleport"
+teleportButton.Position = UDim2.fromOffset(168, 54)
+teleportButton.Size = UDim2.fromOffset(108, 36)
+teleportButton.BackgroundColor3 = COLORS.surface
+teleportButton.BackgroundTransparency = 0.5
+teleportButton.BorderSizePixel = 0
+teleportButton.AutoButtonColor = false
+teleportButton.Font = Enum.Font.GothamBold
+teleportButton.TextSize = 15
+teleportButton.TextColor3 = COLORS.muted
+teleportButton.Parent = window
+
+local teleportCorner = Instance.new("UICorner")
+teleportCorner.CornerRadius = UDim.new(0, 9)
+teleportCorner.Parent = teleportButton
+
+local teleportStroke = Instance.new("UIStroke")
+teleportStroke.Color = COLORS.accent
+teleportStroke.Thickness = 1
+teleportStroke.Transparency = 0.8
+teleportStroke.Parent = teleportButton
 
 -- Copy button
 local copyButton = Instance.new("TextButton")
@@ -176,13 +220,41 @@ panelLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 end)
 
 -- State
-local scanned = {}
+local scanned = {}          -- array of { display = string, full = string }
 local scanBusy = false
 local buildToken = 0
+local selectedIndex = nil
+local rowButtons = {}
 
 -- Functions
+local function setStatus(text, color)
+	statusLabel.Text = text
+	statusLabel.TextColor3 = color or COLORS.muted
+end
+
+local function updateTeleportState()
+	local enabled = selectedIndex ~= nil
+	teleportButton.BackgroundTransparency = enabled and 0 or 0.5
+	teleportButton.TextColor3 = enabled and COLORS.text or COLORS.muted
+	teleportStroke.Transparency = enabled and 0.2 or 0.8
+end
+
+local function minimizeWindow()
+	window.Visible = false
+	restoreButton.Visible = true
+end
+
+local function restoreWindow()
+	window.Visible = true
+	restoreButton.Visible = false
+end
+
 local function clearRows()
 	buildToken = buildToken + 1
+	rowButtons = {}
+	selectedIndex = nil
+	updateTeleportState()
+
 	for _, child in ipairs(panel:GetChildren()) do
 		if child:IsA("TextButton") or child:IsA("TextLabel") then
 			child:Destroy()
@@ -204,12 +276,33 @@ local function showEmpty(text)
 	label.Parent = panel
 end
 
-local function buildRows(items)
+local function selectRow(index)
+	selectedIndex = index
+
+	for i, row in pairs(rowButtons) do
+		if i == index then
+			row.BackgroundColor3 = COLORS.accent
+			row.BackgroundTransparency = 0
+		else
+			row.BackgroundColor3 = COLORS.surface
+			row.BackgroundTransparency = 0.15
+		end
+	end
+
+	updateTeleportState()
+
+	local record = scanned[index]
+	if record then
+		setStatus("Selected: " .. record.display .. " — press Teleport.")
+	end
+end
+
+local function buildRows(records)
 	clearRows()
 	local token = buildToken
 	local order = 0
 
-	for index, text in ipairs(items) do
+	for index, record in ipairs(records) do
 		if token ~= buildToken then
 			return
 		end
@@ -227,7 +320,7 @@ local function buildRows(items)
 		row.TextColor3 = COLORS.text
 		row.TextXAlignment = Enum.TextXAlignment.Left
 		row.TextTruncate = Enum.TextTruncate.AtEnd
-		row.Text = text
+		row.Text = record.display
 		row.Parent = panel
 
 		local corner = Instance.new("UICorner")
@@ -239,14 +332,24 @@ local function buildRows(items)
 		padding.PaddingRight = UDim.new(0, 12)
 		padding.Parent = row
 
+		rowButtons[index] = row
+
 		row.MouseEnter:Connect(function()
-			row.BackgroundColor3 = COLORS.surfaceHover
-			row.BackgroundTransparency = 0
+			if selectedIndex ~= index then
+				row.BackgroundColor3 = COLORS.surfaceHover
+				row.BackgroundTransparency = 0
+			end
 		end)
 
 		row.MouseLeave:Connect(function()
-			row.BackgroundColor3 = COLORS.surface
-			row.BackgroundTransparency = 0.15
+			if selectedIndex ~= index then
+				row.BackgroundColor3 = COLORS.surface
+				row.BackgroundTransparency = 0.15
+			end
+		end)
+
+		row.MouseButton1Click:Connect(function()
+			selectRow(index)
 		end)
 
 		if index % 40 == 0 then
@@ -321,6 +424,108 @@ local function showTextOverlay(text)
 	end)
 end
 
+-- Path lookup: returns (instance, deepestLoadedAncestor)
+local function resolvePath(fullName)
+	local parts = string.split(fullName, ".")
+	local current = game
+
+	for _, part in ipairs(parts) do
+		local nextInstance = current:FindFirstChild(part)
+		if not nextInstance then
+			return nil, current
+		end
+		current = nextInstance
+	end
+
+	return current, current
+end
+
+local function getTeleportCFrame(instance)
+	if not (instance:IsA("Model") or instance:IsA("BasePart")) then
+		return nil
+	end
+
+	local ok, cf, size = pcall(function()
+		return instance:GetBoundingBox()
+	end)
+
+	if not ok or not cf then
+		return nil
+	end
+
+	return cf + Vector3.new(0, size.Y * 0.5 + 6, 0)
+end
+
+local function moveCharacter(cf)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+
+	if not (humanoid and root and humanoid.Health > 0) then
+		return false
+	end
+
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	character:PivotTo(cf)
+	return true
+end
+
+local function doTeleport()
+	local index = selectedIndex
+	local record = index and scanned[index]
+
+	if not record then
+		setStatus("Select a model first.")
+		return
+	end
+
+	local target, deepest = resolvePath(record.full)
+
+	if target then
+		local cf = getTeleportCFrame(target)
+		if not cf then
+			setStatus("Can't find a position for " .. record.display .. ".")
+			return
+		end
+		if not moveCharacter(cf) then
+			setStatus("Your character isn't ready yet — try again.")
+			return
+		end
+		setStatus("Teleported to " .. record.display .. ".", COLORS.text)
+		minimizeWindow()
+		return
+	end
+
+	-- Not streamed in: move to the closest loaded parent, then retry once.
+	if deepest and deepest ~= workspace
+		and (deepest:IsA("Model") or deepest:IsA("BasePart")) then
+		local cf = getTeleportCFrame(deepest)
+		if cf and moveCharacter(cf) then
+			setStatus("Not loaded yet — moved near " .. deepest.Name .. ". Retrying…")
+			minimizeWindow()
+
+			local token = buildToken
+			task.delay(1.2, function()
+				if buildToken ~= token or selectedIndex ~= index then
+					return
+				end
+
+				local loaded = resolvePath(record.full)
+				if loaded then
+					local newCf = getTeleportCFrame(loaded)
+					if newCf and moveCharacter(newCf) then
+						setStatus("Teleported to " .. record.display .. ".", COLORS.text)
+					end
+				end
+			end)
+			return
+		end
+	end
+
+	setStatus("That model isn't loaded on your client. Get closer, then Scan again.")
+end
+
 local function doScan()
 	if scanBusy then
 		return
@@ -328,8 +533,7 @@ local function doScan()
 
 	scanBusy = true
 	scanButton.Text = "Scanning…"
-	statusLabel.Text = "Scanning the server…"
-	statusLabel.TextColor3 = COLORS.muted
+	setStatus("Scanning the server…")
 
 	local remote = ReplicatedStorage:FindFirstChild("MapScanRequest")
 	local result = nil
@@ -357,28 +561,30 @@ local function doScan()
 		source = "local"
 	end
 
-	local cleaned = {}
+	local records = {}
 	for _, path in ipairs(result) do
 		if type(path) == "string" then
-			table.insert(cleaned, cleanPath(path))
+			table.insert(records, { display = cleanPath(path), full = path })
 		end
 	end
-	table.sort(cleaned)
+	table.sort(records, function(a, b)
+		return a.display:lower() < b.display:lower()
+	end)
 
-	scanned = cleaned
+	scanned = records
 	scanBusy = false
 	scanButton.Text = "Scan"
 
 	if #scanned == 0 then
-		statusLabel.Text = "No models found."
+		setStatus("No models found.")
 		showEmpty("No models found.")
 		return
 	end
 
 	if source == "server" then
-		statusLabel.Text = #scanned .. " models from the server — press Copy."
+		setStatus(#scanned .. " models from the server — pick one, then Teleport.")
 	else
-		statusLabel.Text = #scanned .. " models (local only) — add the server Script for the full map."
+		setStatus(#scanned .. " models (local only) — add the server Script for the full map.")
 	end
 
 	buildRows(scanned)
@@ -393,12 +599,30 @@ scanButton.MouseLeave:Connect(function()
 	scanButton.BackgroundColor3 = COLORS.accent
 end)
 
+teleportButton.MouseEnter:Connect(function()
+	if selectedIndex then
+		teleportButton.BackgroundColor3 = COLORS.surfaceHover
+	end
+end)
+
+teleportButton.MouseLeave:Connect(function()
+	teleportButton.BackgroundColor3 = COLORS.surface
+end)
+
 copyButton.MouseEnter:Connect(function()
 	copyButton.BackgroundColor3 = COLORS.surfaceHover
 end)
 
 copyButton.MouseLeave:Connect(function()
 	copyButton.BackgroundColor3 = COLORS.surface
+end)
+
+restoreButton.MouseEnter:Connect(function()
+	restoreButton.BackgroundColor3 = COLORS.accentHover
+end)
+
+restoreButton.MouseLeave:Connect(function()
+	restoreButton.BackgroundColor3 = COLORS.accent
 end)
 
 closeButton.MouseEnter:Connect(function()
@@ -415,13 +639,20 @@ end)
 
 -- Events
 scanButton.MouseButton1Click:Connect(doScan)
+teleportButton.MouseButton1Click:Connect(doTeleport)
+restoreButton.MouseButton1Click:Connect(restoreWindow)
 
 copyButton.MouseButton1Click:Connect(function()
 	if #scanned == 0 then
 		return
 	end
 
-	local text = table.concat(scanned, "\n")
+	local lines = {}
+	for _, record in ipairs(scanned) do
+		table.insert(lines, record.display)
+	end
+
+	local text = table.concat(lines, "\n")
 	local ok = pcall(function()
 		setclipboard(text)
 	end)
@@ -442,6 +673,7 @@ closeButton.MouseButton1Click:Connect(function()
 end)
 
 -- Initial state
-statusLabel.Text = "Press Scan to load every model in the server."
+updateTeleportState()
+setStatus("Press Scan to load every model in the server.")
 showEmpty("Nothing here yet.\nPress Scan to load the whole server.")
 gui.Parent = playerGui
