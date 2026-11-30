@@ -1,222 +1,292 @@
--- Known-remote logger
-print("[RLOG] start")
+-- Junkyard Job Runner (replicates the captured calls)
+print("[JobRunner] loading")
 
-local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
-local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
-local KNOWN = {
-	AcceptCustomerJob = true,
-	CompleteCustomerJob = true,
-	BuyStorePart = true,
-	DetachEnginePart = true,
-	DetachChassisPart = true,
-	InstallEngineComponent = true,
-	InstallChassisPart = true,
-	WithdrawPart = true,
-	RepairPart = true,
-	ShowSystemChatMsg = true,
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local STEP = 0.18
+local MAX_LOG = 300
+
+-- ===== part vocabulary =====
+local KNOWN_PARTS = {
+	wiring = true, intakemanifold = true, exhaustmanifold = true, valvecover = true,
+	block = true, engineblock = true, transmission = true, radiator = true,
+	battery = true, alternator = true, starter = true, clutch = true,
 }
 
-local lines = {}
-local dirty = false
-local paused = false
-local running = true
-local namecallCount = 0
+local ALIAS = {
+	engineblock = "block",
+	intakemanifold = "intakemanifold",
+	exhaustmanifold = "exhaustmanifold",
+	valvecover = "valvecover",
+}
 
-local function fmt(value, depth)
-	depth = depth or 0
-	local t = typeof(value)
-
-	if t == "nil" then
-		return "nil"
-	elseif t == "string" then
-		local s = value
-		if #s > 180 then
-			s = s:sub(1, 180) .. "…"
-		end
-		return '"' .. s:gsub("\n", "\\n") .. '"'
-	elseif t == "number" or t == "boolean" then
-		return tostring(value)
-	elseif t == "Instance" then
-		local ok, full = pcall(function()
-			return value:GetFullName()
-		end)
-		return value.ClassName .. "[" .. (ok and full or value.Name) .. "]"
-	elseif t == "table" then
-		if depth >= 2 then
-			return "{…}"
-		end
-		local parts = {}
-		local n = 0
-		for k, v in pairs(value) do
-			n += 1
-			if n > 15 then
-				parts[#parts + 1] = "…"
-				break
-			end
-			parts[#parts + 1] = tostring(k) .. "=" .. fmt(v, depth + 1)
-		end
-		return "{" .. table.concat(parts, ", ") .. "}"
-	else
-		return "<" .. t .. ">"
-	end
+local function norm(s)
+	return (tostring(s):lower():gsub("[^%a%d]", ""))
 end
 
-local function fmtPack(pack)
-	local out = {}
-	for i = 1, pack.n do
-		out[i] = fmt(pack[i])
-	end
-	return table.concat(out, ", ")
+local function canonical(s)
+	local n = norm(s)
+	return ALIAS[n] or n
 end
 
-local function shortPath(obj)
-	local ok, full = pcall(function()
-		return obj:GetFullName()
+-- ===== remotes =====
+local Remotes, Functions, Events
+local Accept, Complete, DetachEngine, DetachChassis
+local InstallEngine, InstallChassis, Repair
+
+local function bindRemotes()
+	Remotes = ReplicatedStorage:WaitForChild("Remotes", 20)
+	if not Remotes then return false end
+	Functions = Remotes:WaitForChild("Functions", 10)
+	Events = Remotes:WaitForChild("Events", 10)
+	if not (Functions and Events) then return false end
+
+	Accept = Functions:FindFirstChild("AcceptCustomerJob")
+	Complete = Functions:FindFirstChild("CompleteCustomerJob")
+	DetachEngine = Functions:FindFirstChild("DetachEnginePart")
+	DetachChassis = Functions:FindFirstChild("DetachChassisPart")
+	InstallEngine = Functions:FindFirstChild("InstallEngineComponent")
+	InstallChassis = Functions:FindFirstChild("InstallChassisPart")
+	Repair = Events:FindFirstChild("RepairPart")
+
+	return Accept ~= nil and Complete ~= nil
+end
+
+-- ===== safe invoke =====
+local function invoke(remote, ...)
+	if not remote then
+		return false, "remote missing"
+	end
+	local args = table.pack(...)
+	local ok, a, b, c = pcall(function()
+		return remote:InvokeServer(table.unpack(args, 1, args.n))
 	end)
-	if ok and full then
-		return (full:gsub("^ReplicatedStorage%.", ""))
+	if not ok then
+		return false, "invoke error: " .. tostring(a)
 	end
-	return obj.Name
+	return true, a, b, c
 end
 
-local function stamp()
-	return os.date("%H:%M:%S") .. "." .. string.format("%03d", math.floor((os.clock() % 1) * 1000))
+-- success rules derived from your log
+local function detachOk(a, b)
+	return a == true or (a == nil and type(b) ~= "string")
 end
 
-local function addLine(text)
-	if paused then
-		return
+-- ===== car discovery =====
+local function depthOf(inst)
+	local d = 0
+	local p = inst.Parent
+	while p do
+		d += 1
+		p = p.Parent
 	end
-	lines[#lines + 1] = "[" .. stamp() .. "] " .. text
-	while #lines > 2000 do
-		table.remove(lines, 1)
-	end
-	dirty = true
-	print("[RLOG] " .. text)
+	return d
 end
 
--- ---------- GUI ----------
-local existing = playerGui:FindFirstChild("RemoteLoggerGui")
+local function collectParts(model)
+	local map = {}
+	local total = 0
+
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") or d:IsA("Model") or d:IsA("Tool") then
+			local n = norm(d.Name)
+			if KNOWN_PARTS[n] then
+				local key = canonical(d.Name)
+				if not map[key] then
+					map[key] = {}
+					total += 1
+				end
+				table.insert(map[key], d)
+			end
+		end
+	end
+
+	return map, total
+end
+
+local function findCandidates()
+	local out = {}
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("Model") then
+			local parts, count = collectParts(d)
+			if count >= 2 then
+				table.insert(out, { model = d, parts = parts, count = count })
+			end
+		end
+	end
+	table.sort(out, function(x, y)
+		if x.count ~= y.count then
+			return x.count > y.count
+		end
+		return depthOf(x.model) > depthOf(y.model)
+	end)
+	return out
+end
+
+local function partFamily(part, car)
+	local node = part
+	while node and node ~= car do
+		local n = norm(node.Name)
+		if n:find("chassis", 1, true) then
+			return "chassis"
+		end
+		if n:find("engine", 1, true) then
+			return "engine"
+		end
+		node = node.Parent
+	end
+	return "engine"
+end
+
+-- ===== GUI =====
+local existing = playerGui:FindFirstChild("JobRunnerGui")
 if existing then
 	existing:Destroy()
 end
 
-local COLORS = {
-	bg = Color3.fromRGB(22, 22, 27),
+local C = {
+	bg = Color3.fromRGB(24, 24, 29),
 	header = Color3.fromRGB(34, 34, 40),
-	surface = Color3.fromRGB(42, 42, 50),
-	hover = Color3.fromRGB(58, 58, 70),
-	text = Color3.fromRGB(235, 235, 242),
+	surface = Color3.fromRGB(44, 44, 52),
+	hover = Color3.fromRGB(60, 60, 72),
+	text = Color3.fromRGB(236, 236, 242),
 	muted = Color3.fromRGB(150, 150, 162),
 	accent = Color3.fromRGB(90, 120, 255),
+	ok = Color3.fromRGB(90, 220, 130),
+	bad = Color3.fromRGB(230, 80, 80),
+	warn = Color3.fromRGB(255, 200, 90),
 }
 
-local WIDTH, HEIGHT = 560, 340
+local W, H = 400, 320
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "RemoteLoggerGui"
+gui.Name = "JobRunnerGui"
 gui.ResetOnSpawn = false
 
-local window = Instance.new("Frame")
-window.Position = UDim2.new(0, 20, 1, -HEIGHT - 20)
-window.Size = UDim2.fromOffset(WIDTH, HEIGHT)
-window.BackgroundColor3 = COLORS.bg
-window.BorderSizePixel = 0
-window.Active = true
-window.Parent = gui
+local win = Instance.new("Frame")
+win.Position = UDim2.new(0, 24, 0, 120)
+win.Size = UDim2.fromOffset(W, H)
+win.BackgroundColor3 = C.bg
+win.BorderSizePixel = 0
+win.Active = true
+win.Parent = gui
 
-local windowCorner = Instance.new("UICorner")
-windowCorner.CornerRadius = UDim.new(0, 12)
-windowCorner.Parent = window
+Instance.new("UICorner", win).CornerRadius = UDim.new(0, 12)
 
-local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 34)
-header.BackgroundColor3 = COLORS.header
-header.BorderSizePixel = 0
-header.Active = true
-header.Parent = window
+local stroke = Instance.new("UIStroke", win)
+stroke.Color = Color3.fromRGB(72, 72, 84)
+stroke.Thickness = 1
+stroke.Transparency = 0.4
 
-local headerCorner = Instance.new("UICorner")
-headerCorner.CornerRadius = UDim.new(0, 12)
-headerCorner.Parent = header
+local head = Instance.new("Frame")
+head.Size = UDim2.new(1, 0, 0, 30)
+head.BackgroundColor3 = C.header
+head.BorderSizePixel = 0
+head.Active = true
+head.Parent = win
+
+Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
+
+local headCover = Instance.new("Frame")
+headCover.Position = UDim2.new(0, 0, 1, -12)
+headCover.Size = UDim2.new(1, 0, 0, 12)
+headCover.BackgroundColor3 = C.header
+headCover.BorderSizePixel = 0
+headCover.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Text = "Remote Logger"
+title.Text = "Job Runner"
 title.Position = UDim2.fromOffset(12, 0)
-title.Size = UDim2.fromOffset(140, 34)
+title.Size = UDim2.new(0, 160, 1, 0)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 13
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextColor3 = COLORS.text
-title.Parent = header
+title.TextColor3 = C.text
+title.Parent = head
 
-local countLabel = Instance.new("TextLabel")
-countLabel.Text = "0"
-countLabel.Position = UDim2.fromOffset(150, 0)
-countLabel.Size = UDim2.fromOffset(80, 34)
-countLabel.BackgroundTransparency = 1
-countLabel.Font = Enum.Font.Gotham
-countLabel.TextSize = 10
-countLabel.TextXAlignment = Enum.TextXAlignment.Left
-countLabel.TextColor3 = COLORS.muted
-countLabel.Parent = header
+local status = Instance.new("TextLabel")
+status.Text = "idle"
+status.Position = UDim2.fromOffset(150, 0)
+status.Size = UDim2.new(0, 180, 1, 0)
+status.BackgroundTransparency = 1
+status.Font = Enum.Font.Gotham
+status.TextSize = 10
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.TextTruncate = Enum.TextTruncate.AtEnd
+status.TextColor3 = C.muted
+status.Parent = head
 
-local function makeButton(text, x, width)
+local uuidBox = Instance.new("TextBox")
+uuidBox.Position = UDim2.fromOffset(10, 38)
+uuidBox.Size = UDim2.new(1, -20, 0, 28)
+uuidBox.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+uuidBox.BorderSizePixel = 0
+uuidBox.ClearTextOnFocus = false
+uuidBox.Font = Enum.Font.Code
+uuidBox.TextSize = 11
+uuidBox.TextXAlignment = Enum.TextXAlignment.Left
+uuidBox.PlaceholderText = "paste job uuid"
+uuidBox.PlaceholderColor3 = C.muted
+uuidBox.TextColor3 = C.text
+uuidBox.Text = ""
+uuidBox.Parent = win
+
+Instance.new("UICorner", uuidBox).CornerRadius = UDim.new(0, 7)
+
+local pad = Instance.new("UIPadding", uuidBox)
+pad.PaddingLeft = UDim.new(0, 8)
+pad.PaddingRight = UDim.new(0, 8)
+
+local function makeButton(text, x, y, w, color)
 	local b = Instance.new("TextButton")
 	b.Text = text
-	b.Position = UDim2.fromOffset(x, 6)
-	b.Size = UDim2.fromOffset(width, 22)
-	b.BackgroundColor3 = COLORS.surface
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, 24)
+	b.BackgroundColor3 = color or C.surface
 	b.BorderSizePixel = 0
 	b.AutoButtonColor = false
 	b.Font = Enum.Font.GothamBold
 	b.TextSize = 10
-	b.TextColor3 = COLORS.text
-	b.Parent = header
-
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 6)
-	c.Parent = b
-
-	b.MouseEnter:Connect(function()
-		b.BackgroundColor3 = COLORS.hover
-	end)
-	b.MouseLeave:Connect(function()
-		b.BackgroundColor3 = COLORS.surface
-	end)
-
+	b.TextColor3 = C.text
+	b.Parent = win
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	b.MouseEnter:Connect(function() b.BackgroundColor3 = C.hover end)
+	b.MouseLeave:Connect(function() b.BackgroundColor3 = color or C.surface end)
 	return b
 end
 
-local copyButton = makeButton("Copy", WIDTH - 242, 40)
-local clearButton = makeButton("Clear", WIDTH - 198, 40)
-local pauseButton = makeButton("Pause", WIDTH - 154, 44)
-local testButton = makeButton("Test", WIDTH - 104, 34)
-local closeButton = makeButton("✕", WIDTH - 32, 24)
+local acceptBtn = makeButton("Accept", 10, 72, 90)
+local repairBtn = makeButton("Repair", 104, 72, 90)
+local completeBtn = makeButton("Complete", 198, 72, 90)
+local autoBtn = makeButton("Auto", 292, 72, 98, C.accent)
+
+local scanBtn = makeButton("Scan", 10, 100, 90)
+local detachBtn = makeButton("Detach", 104, 100, 90)
+local installBtn = makeButton("Install", 198, 100, 90)
+local stopBtn = makeButton("Stop", 292, 100, 98, Color3.fromRGB(90, 40, 40))
 
 local scroller = Instance.new("ScrollingFrame")
-scroller.Position = UDim2.fromOffset(6, 40)
-scroller.Size = UDim2.new(1, -12, 1, -46)
+scroller.Position = UDim2.fromOffset(10, 132)
+scroller.Size = UDim2.new(1, -20, 1, -142)
 scroller.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 scroller.BorderSizePixel = 0
-scroller.ScrollBarThickness = 5
+scroller.ScrollBarThickness = 4
 scroller.CanvasSize = UDim2.new()
-scroller.Parent = window
+scroller.Parent = win
 
-local scrollerCorner = Instance.new("UICorner")
-scrollerCorner.CornerRadius = UDim.new(0, 8)
-scrollerCorner.Parent = scroller
+Instance.new("UICorner", scroller).CornerRadius = UDim.new(0, 8)
 
-local pad = Instance.new("UIPadding")
-pad.PaddingTop = UDim.new(0, 6)
-pad.PaddingBottom = UDim.new(0, 6)
-pad.PaddingLeft = UDim.new(0, 8)
-pad.PaddingRight = UDim.new(0, 8)
-pad.Parent = scroller
+local spad = Instance.new("UIPadding", scroller)
+spad.PaddingTop = UDim.new(0, 6)
+spad.PaddingBottom = UDim.new(0, 6)
+spad.PaddingLeft = UDim.new(0, 8)
+spad.PaddingRight = UDim.new(0, 8)
 
 local logLabel = Instance.new("TextLabel")
 logLabel.Size = UDim2.new(1, 0, 0, 0)
@@ -226,268 +296,378 @@ logLabel.Font = Enum.Font.Code
 logLabel.TextSize = 11
 logLabel.TextXAlignment = Enum.TextXAlignment.Left
 logLabel.TextYAlignment = Enum.TextYAlignment.Top
-logLabel.TextWrapped = false
-logLabel.TextColor3 = COLORS.text
+logLabel.TextWrapped = true
+logLabel.TextColor3 = C.text
 logLabel.Text = ""
 logLabel.Parent = scroller
 
 logLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-	scroller.CanvasSize = UDim2.new(0, 0, 0, logLabel.AbsoluteSize.Y + 12)
+	scroller.CanvasSize = UDim2.new(0, 0, 0, logLabel.AbsoluteSize.Y + 14)
+	scroller.CanvasPosition = Vector2.new(0, math.max(0, logLabel.AbsoluteSize.Y - scroller.AbsoluteWindowSize.Y + 14))
 end)
 
--- ---------- Dragging ----------
-local dragTarget = nil
-local dragStartPos = nil
-local dragStartInput = nil
+local lines = {}
 
-local function beginDrag(input, target)
-	dragTarget = target
-	dragStartPos = target.Position
-	dragStartInput = input.Position
-
-	input.Changed:Connect(function()
-		if input.UserInputState == Enum.UserInputState.End and dragTarget == target then
-			dragTarget = nil
-		end
-	end)
+local function log(text, color)
+	lines[#lines + 1] = text
+	while #lines > MAX_LOG do
+		table.remove(lines, 1)
+	end
+	logLabel.Text = table.concat(lines, "\n")
+	status.Text = text
+	status.TextColor3 = color or C.muted
+	print("[JobRunner] " .. text)
 end
 
-header.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
-		beginDrag(input, window)
+-- drag
+local dragging, dragStart, startPos
+head.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = win.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
 	end
 end)
 
-UIS.InputChanged:Connect(function(input)
-	if not dragTarget then
-		return
-	end
-	if input.UserInputType ~= Enum.UserInputType.MouseMovement
-		and input.UserInputType ~= Enum.UserInputType.Touch then
-		return
-	end
-
-	local delta = input.Position - dragStartInput
-	dragTarget.Position = UDim2.new(
-		dragStartPos.X.Scale,
-		dragStartPos.X.Offset + delta.X,
-		dragStartPos.Y.Scale,
-		dragStartPos.Y.Offset + delta.Y
-	)
+UserInputService.InputChanged:Connect(function(input)
+	if not dragging then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	local delta = input.Position - dragStart
+	win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 end)
 
--- ---------- Refresh loop ----------
-task.spawn(function()
-	while running do
-		task.wait(0.2)
+-- ===== state =====
+local car = nil
+local carParts = nil
+local detached = {}
+local busy = false
+local stopRequested = false
 
-		if not gui.Parent then
+local function pickCar()
+	local cands = findCandidates()
+	if #cands == 0 then
+		return nil
+	end
+	return cands[1]
+end
+
+local function refreshCar(verbose)
+	local best = pickCar()
+	if not best then
+		if verbose then log("no car with parts found in workspace", C.bad) end
+		return nil
+	end
+	car = best.model
+	carParts = best.parts
+
+	if verbose then
+		local names = {}
+		for k, list in pairs(carParts) do
+			table.insert(names, k .. " x" .. #list)
+		end
+		table.sort(names)
+		log("car: " .. car:GetFullName() .. " (" .. best.count .. " parts)")
+		log("parts: " .. table.concat(names, ", "))
+	end
+
+	return best
+end
+
+local function eachPart(fn)
+	for name, list in pairs(carParts or {}) do
+		for _, inst in ipairs(list) do
+			fn(name, inst)
+		end
+	end
+end
+
+-- ===== steps =====
+local function doAccept(uuid)
+	local ok, a, b = invoke(Accept, uuid)
+	if not ok then
+		log("accept: " .. tostring(a), C.bad)
+		return false
+	end
+	if a == true then
+		log("accept " .. uuid:sub(1, 8) .. "… -> true", C.ok)
+		return true
+	end
+	log("accept -> " .. tostring(a) .. ", " .. tostring(b), C.bad)
+	return false
+end
+
+local function doRepair()
+	if not Repair then
+		log("RepairPart remote missing", C.bad)
+		return
+	end
+	if not refreshCar(false) then
+		log("no car to repair", C.bad)
+		return
+	end
+
+	local count = 0
+	for name, list in pairs(carParts) do
+		for _, inst in ipairs(list) do
+			if stopRequested then return end
+			local family = partFamily(inst, car)
+			local kinds = { "Rust", "Wear" }
+			if family == "chassis" or name == "battery" then
+				kinds = { "Rust", "Wear", "Charge" }
+			end
+			for _, kind in ipairs(kinds) do
+				Repair:FireServer(inst, kind, nil)
+				count += 1
+				task.wait(STEP)
+			end
+			log("repair " .. name .. " (" .. family .. ")")
+		end
+	end
+	log("fired " .. count .. " repair events", C.ok)
+end
+
+local function doDetach()
+	if not (DetachEngine and DetachChassis) then
+		log("detach remotes missing", C.bad)
+		return
+	end
+	if not refreshCar(false) then
+		log("no car to detach", C.bad)
+		return
+	end
+
+	detached = {}
+	local pass = 0
+
+	while pass < 6 and not stopRequested do
+		pass += 1
+		local progressed = false
+
+		for name, list in pairs(carParts) do
+			for _, inst in ipairs(list) do
+				if stopRequested then return end
+				if not detached[inst] then
+					local family = partFamily(inst, car)
+					local remote = (family == "chassis") and DetachChassis or DetachEngine
+					local ok, a, b = invoke(remote, inst)
+					if ok and detachOk(a, b) then
+						detached[inst] = true
+						progressed = true
+						log("detached " .. name, C.ok)
+					elseif b and type(b) == "string" and b ~= "" then
+						log("blocked " .. name .. ": " .. b:gsub("<.->", ""), C.warn)
+					end
+					task.wait(STEP)
+				end
+			end
+		end
+
+		if not progressed then
 			break
 		end
-
-		if dirty then
-			dirty = false
-
-			local atBottom = true
-			if scroller.AbsoluteCanvasSize.Y > scroller.AbsoluteWindowSize.Y then
-				atBottom = (scroller.CanvasPosition.Y + scroller.AbsoluteWindowSize.Y)
-					>= (scroller.AbsoluteCanvasSize.Y - 60)
-			end
-
-			logLabel.Text = table.concat(lines, "\n")
-			countLabel.Text = #lines .. " lines"
-
-			if atBottom then
-				task.defer(function()
-					scroller.CanvasPosition = Vector2.new(
-						0,
-						math.max(0, scroller.AbsoluteCanvasSize.Y - scroller.AbsoluteWindowSize.Y)
-					)
-				end)
-			end
-		end
 	end
-end)
 
--- ---------- Buttons ----------
-copyButton.MouseButton1Click:Connect(function()
-	local text = table.concat(lines, "\n")
-	local ok = pcall(function()
-		setclipboard(text)
+	local left = 0
+	eachPart(function(_, inst)
+		if not detached[inst] then left += 1 end
 	end)
-
-	if writefile then
-		pcall(function()
-			writefile("remote_log.txt", text)
-		end)
-	end
-
-	if ok then
-		copyButton.Text = "Copied"
-		task.delay(1.2, function()
-			copyButton.Text = "Copy"
-		end)
-	end
-end)
-
-clearButton.MouseButton1Click:Connect(function()
-	lines = {}
-	dirty = true
-end)
-
-pauseButton.MouseButton1Click:Connect(function()
-	paused = not paused
-	pauseButton.Text = paused and "Resume" or "Pause"
-	pauseButton.BackgroundColor3 = paused and COLORS.accent or COLORS.surface
-end)
-
-testButton.MouseButton1Click:Connect(function()
-	addLine("TEST " .. math.random(1000, 9999))
-end)
-
-closeButton.MouseButton1Click:Connect(function()
-	running = false
-	gui:Destroy()
-end)
-
--- ---------- Resolve known remotes ----------
-local remotesRoot = RS:FindFirstChild("Remotes")
-local functionsFolder = remotesRoot and remotesRoot:FindFirstChild("Functions")
-local eventsFolder = remotesRoot and remotesRoot:FindFirstChild("Events")
-
-local resolved = 0
-local missing = {}
-
-for name in pairs(KNOWN) do
-	local obj = (functionsFolder and functionsFolder:FindFirstChild(name))
-		or (eventsFolder and eventsFolder:FindFirstChild(name))
-	if obj then
-		resolved += 1
-	else
-		table.insert(missing, name)
-	end
+	log("detach pass done — " .. left .. " still attached", left == 0 and C.ok or C.warn)
 end
 
-addLine("known remotes: " .. resolved .. "/" .. (resolved + #missing) .. " found")
-if #missing > 0 then
-	addLine("missing: " .. table.concat(missing, ", "))
-end
-
--- ---------- Incoming watchers ----------
-local watched = {}
-
-local function watch(object)
-	if watched[object] then
+local function doInstall()
+	if not (InstallEngine and InstallChassis) then
+		log("install remotes missing", C.bad)
 		return
 	end
-	watched[object] = true
+	if not car then
+		log("no car selected", C.bad)
+		return
+	end
 
-	if object:IsA("RemoteEvent") or object:IsA("UnreliableRemoteEvent") then
-		object.OnClientEvent:Connect(function(...)
-			addLine("IN Event " .. shortPath(object) .. "(" .. fmtPack(table.pack(...)) .. ")")
-		end)
-	elseif object:IsA("RemoteFunction") then
-		local original = object.OnClientInvoke
-		if original then
-			object.OnClientInvoke = function(...)
-				addLine("IN InvokeClient " .. shortPath(object) .. "(" .. fmtPack(table.pack(...)) .. ")")
-				local results = table.pack(original(...))
-				addLine("RET InvokeClient " .. shortPath(object) .. " -> " .. fmtPack(results))
-				return table.unpack(results, 1, results.n)
+	local list = {}
+	eachPart(function(name, inst)
+		table.insert(list, { name = name, inst = inst })
+	end)
+
+	-- reverse of removal: Block, ValveCover, manifolds, Wiring; free parts last
+	local ORDER = { block = 1, valvecover = 2, exhaustmanifold = 3, intakemanifold = 4, wiring = 5, transmission = 6, radiator = 7, battery = 8 }
+	table.sort(list, function(x, y)
+		return (ORDER[x.name] or 99) < (ORDER[y.name] or 99)
+	end)
+
+	for _, item in ipairs(list) do
+		if stopRequested then return end
+		local family = partFamily(item.inst, car)
+		local remote = (family == "chassis") and InstallChassis or InstallEngine
+		local ok, a, b = invoke(remote, car, item.inst)
+		if ok and a == true then
+			log("installed " .. item.name, C.ok)
+		else
+			log("install " .. item.name .. " -> " .. tostring(a) .. ", " .. tostring(b), C.bad)
+		end
+		task.wait(STEP)
+	end
+end
+
+local function doComplete(uuid)
+	local ok, a, b = invoke(Complete, uuid)
+	if not ok then
+		log("complete: " .. tostring(a), C.bad)
+		return false
+	end
+	if a == true then
+		log("complete -> true  (job paid)", C.ok)
+		return true
+	end
+	local msg = type(b) == "string" and b:gsub("<.->", "") or tostring(a)
+	log("complete -> " .. msg, C.bad)
+	return false
+end
+
+local function doScan()
+	local cands = findCandidates()
+	if #cands == 0 then
+		log("scan: nothing found — is a customer car spawned?", C.bad)
+		return
+	end
+
+	for i = 1, math.min(#cands, 4) do
+		local cand = cands[i]
+		log("[" .. i .. "] " .. cand.model:GetFullName() .. " — " .. cand.count .. " parts")
+		for name, list in pairs(cand.parts) do
+			for _, inst in ipairs(list) do
+				local attrs = {}
+				for _, attr in ipairs(inst:GetAttributes()) do
+					table.insert(attrs, attr .. "=" .. tostring(inst:GetAttribute(attr)))
+				end
+				log("    " .. name .. " :: " .. inst.ClassName .. " [" .. inst.Name .. "]"
+					.. (#attrs > 0 and ("  {" .. table.concat(attrs, ", ") .. "}") or ""))
 			end
 		end
 	end
 end
 
-for _, object in ipairs(RS:GetDescendants()) do
-	pcall(watch, object)
-end
-RS.DescendantAdded:Connect(function(object)
-	pcall(watch, object)
-end)
-
--- ---------- Outgoing hook ----------
-local function handleNamecall(old, self, ...)
-	namecallCount += 1
-
-	local method = (getnamecallmethod and getnamecallmethod()) or ""
-
-	if method == "FireServer" or method == "InvokeServer" then
-		local isRemote = false
-		if typeof(self) == "Instance" then
-			local cn = self.ClassName
-			isRemote = (cn == "RemoteEvent" or cn == "UnreliableRemoteEvent" or cn == "RemoteFunction")
+local function waitForCar(timeout)
+	local deadline = os.clock() + timeout
+	while os.clock() < deadline do
+		local best = refreshCar(false)
+		if best then
+			return best
 		end
-
-		if isRemote then
-			local args = table.pack(...)
-			local prefix = "OUT " .. method .. " " .. shortPath(self) .. "(" .. fmtPack(args) .. ")"
-
-			if method == "InvokeServer" then
-				local results = table.pack(old(self, ...))
-				addLine(prefix .. " -> " .. fmtPack(results))
-				return table.unpack(results, 1, results.n)
-			end
-
-			addLine(prefix)
-			return old(self, ...)
-		end
+		task.wait(0.5)
 	end
-
-	return old(self, ...)
-end
-
-local function installHook()
-	if hookmetamethod and getnamecallmethod then
-		local ok = pcall(function()
-			local old
-			old = hookmetamethod(game, "__namecall", function(self, ...)
-				return handleNamecall(old, self, ...)
-			end)
-		end)
-		if ok then
-			return "hookmetamethod"
-		end
-	end
-
-	if getrawmetatable then
-		local ok = pcall(function()
-			local mt = getrawmetatable(game)
-			if not mt then
-				error("no metatable")
-			end
-			if setreadonly then
-				setreadonly(mt, false)
-			end
-			local old = mt.__namecall
-			mt.__namecall = function(self, ...)
-				return handleNamecall(old, self, ...)
-			end
-			if setreadonly then
-				setreadonly(mt, true)
-			end
-		end)
-		if ok then
-			return "raw metatable"
-		end
-	end
-
 	return nil
 end
 
-local hookMethod = installHook()
-if hookMethod then
-	addLine("outgoing hook installed via " .. hookMethod)
-else
-	addLine("OUTGOING HOOK FAILED — no hookmetamethod / getrawmetatable")
+-- ===== auto sequence =====
+local function runAuto()
+	local uuid = uuidBox.Text:gsub("%s", "")
+	if #uuid < 30 then
+		log("paste a job uuid first", C.bad)
+		return
+	end
+
+	busy = true
+	stopRequested = false
+
+	log("--- auto start ---", C.accent)
+	doAccept(uuid)
+	task.wait(0.6)
+
+	if not waitForCar(8) then
+		log("car never appeared", C.bad)
+		busy = false
+		return
+	end
+
+	doRepair()
+	if stopRequested then busy = false return end
+
+	local ok = doComplete(uuid)
+
+	if not ok then
+		log("retrying repair after 1.5s…", C.warn)
+		task.wait(1.5)
+		doRepair()
+		doComplete(uuid)
+	end
+
+	log("--- auto done ---", C.accent)
+	busy = false
 end
 
--- Heartbeat: proves the hook is alive even if no remotes fire
+-- ===== wiring =====
+acceptBtn.MouseButton1Click:Connect(function()
+	local uuid = uuidBox.Text:gsub("%s", "")
+	if #uuid < 30 then
+		log("paste a job uuid first", C.bad)
+		return
+	end
+	doAccept(uuid)
+end)
+
+repairBtn.MouseButton1Click:Connect(function()
+	if busy then return end
+	busy = true
+	stopRequested = false
+	doRepair()
+	busy = false
+end)
+
+completeBtn.MouseButton1Click:Connect(function()
+	local uuid = uuidBox.Text:gsub("%s", "")
+	if #uuid < 30 then
+		log("paste a job uuid first", C.bad)
+		return
+	end
+	doComplete(uuid)
+end)
+
+autoBtn.MouseButton1Click:Connect(function()
+	if busy then
+		log("already running", C.warn)
+		return
+	end
+	task.spawn(runAuto)
+end)
+
+scanBtn.MouseButton1Click:Connect(doScan)
+
+detachBtn.MouseButton1Click:Connect(function()
+	if busy then return end
+	busy = true
+	stopRequested = false
+	doDetach()
+	busy = false
+end)
+
+installBtn.MouseButton1Click:Connect(function()
+	if busy then return end
+	busy = true
+	stopRequested = false
+	doInstall()
+	busy = false
+end)
+
+stopBtn.MouseButton1Click:Connect(function()
+	stopRequested = true
+	log("stop requested", C.warn)
+end)
+
+-- ===== boot =====
 task.spawn(function()
-	task.wait(5)
-	addLine("heartbeat: " .. namecallCount .. " namecalls observed")
+	if bindRemotes() then
+		log("remotes bound", C.ok)
+	else
+		log("remotes NOT found — check Remotes.Functions", C.bad)
+	end
+	refreshCar(true)
 end)
 
 gui.Parent = playerGui
-print("[RLOG] ready")
+print("[JobRunner] ready")
