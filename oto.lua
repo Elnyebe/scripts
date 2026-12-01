@@ -1,4 +1,4 @@
--- AUTO JOB remake
+-- AUTO JOB remake · delivery-box fix
 print("[AutoJob] remake loading")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -288,20 +288,33 @@ local function waitSome(jid,my)
 
 		if root then
 			for _,o in ipairs(root:GetDescendants()) do
-				local ok,cid=pcall(function() return o:GetAttribute("CustomerJobId") end)
-				if ok and cid==jid then n=n+1 end
+				local okC,cid=pcall(function() return o:GetAttribute("CustomerJobId") end)
+				if okC and cid==jid then
+					local okE,ec=pcall(function() return o:GetAttribute("EngineCategory") end)
+					local okS,sl=pcall(function() return o:GetAttribute("ChassisPartSlot") end)
+					local cat=(okE and ec) or (okS and sl)
+
+					if cat then
+						local want=canon(cat)
+						local okU,used=pcall(function() return o:GetAttribute("IsUsedPart") end)
+
+						if want=="Battery" or (okU and used==false) then
+							n=n+1
+						end
+					end
+				end
 			end
 		end
 
 		if n>0 then
-			log("[WAIT] "..n.." customer part(s) ready")
+			log("[WAIT] "..n.." usable customer part(s) ready")
 			return true
 		end
 
 		task.wait(th)
 	end
 
-	log("[WAIT] continuing without loose parts")
+	log("[WAIT] no usable loose parts - using installed repair only")
 	return true
 end
 
@@ -313,6 +326,8 @@ local function swap(car,jid,my)
 
 		local newPart=findLoose(e[1],jid)
 		if newPart then
+			log("[SWAP] "..e[1])
+
 			local old=findOn(car,e[1])
 
 			if old then
@@ -341,6 +356,8 @@ local function repairOn(car,my)
 
 			dmg=tonumber(dmg) or 100
 			rust=tonumber(rust) or 0
+
+			log("[FIX] "..e[1].." dmg="..dmg.." rust="..rust)
 
 			if e[1]=="Battery" then
 				if dmg<100 then
@@ -395,21 +412,24 @@ local function run(my)
 	log("[RUN] job "..jid)
 
 	local a,b=ask("OrderJobParts",jid)
-	if a==nil then
-		log("[RUN] order returned nil - trying existing parts")
-	end
 
-	local did
-	if type(b)=="table" then
-		did=f(b,"Id",nil)
-	else
-		did=b
-	end
+	if a==true then
+		local did
 
-	if did then
-		ask("OpenPartDelivery",tostring(did))
+		if type(b)=="table" then
+			did=f(b,"Id",nil)
+		else
+			did=b
+		end
+
+		if did then
+			ask("OpenPartDelivery",tostring(did))
+		else
+			log("[RUN] order ok but no delivery id")
+		end
 	else
-		log("[RUN] no delivery id - continuing")
+		log("[RUN] delivery skipped: "..tostring(b))
+		ask("PreviewJobParts",jid)
 	end
 
 	if not waitSome(jid,my) then return end
@@ -420,7 +440,12 @@ local function run(my)
 	if not repairOn(car,my) then return end
 
 	task.wait(th)
-	ask("CompleteCustomerJob",jid)
+
+	local done,msg=ask("CompleteCustomerJob",jid)
+	if done==false then
+		log("[RUN] incomplete: "..tostring(msg))
+	end
+
 	log("[RUN] done")
 end
 
