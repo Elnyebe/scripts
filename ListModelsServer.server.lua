@@ -1,5 +1,5 @@
--- Remote Job Bot r6 · JOB / CAR / GO / SERVER console
-print("[JobBot] r6 loading")
+-- Remote Job Bot r7 · JOB / CAR / GO / SERVER (normal mode)
+print("[JobBot] r7 loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -63,6 +63,8 @@ local R = {
 	InstallEngine = findRemote("InstallEngineComponent"),
 	InstallChassis = findRemote("InstallChassisPart"),
 	Withdraw = findRemote("WithdrawPart"),
+	OrderJobParts = findRemote("OrderJobParts"),
+	PreviewJobParts = findRemote("PreviewJobParts"),
 	Travel = findRemote("TravelToLocation"),
 }
 
@@ -967,7 +969,7 @@ end)
 -- SERVER tab
 local srvTab = tabs.SERVER
 local srvOut = textBox(srvTab, 8, 8, 636, 326, "server answers")
-local srvInput = inputBox(srvTab, 8, 342, 636, 24, "RemoteName | arg1 | arg2   OR   Module.Func | arg1")
+local srvInput = inputBox(srvTab, 8, 342, 636, 24, "RemoteName | !job | @Part | #Car   OR   Module.Func | arg")
 local srvStatus = Instance.new("TextLabel")
 srvStatus.Position = UDim2.fromOffset(8, 408)
 srvStatus.Size = UDim2.fromOffset(636, 24)
@@ -980,7 +982,65 @@ srvStatus.TextColor3 = C.muted
 srvStatus.Text = "idle"
 srvStatus.Parent = srvTab
 
--- ================= shared parse helpers =================
+-- ================= normal-mode argument parsing =================
+
+local function resolveToken(p)
+	local c = p:sub(1, 1)
+
+	if c == "@" then
+		local name = p:sub(2)
+		local debris = WS:FindFirstChild("__DEBRIS")
+		local loose = debris and debris:FindFirstChild("LooseParts")
+		if loose then
+			local hit = loose:FindFirstChild(name, true)
+			if hit then return hit end
+		end
+		if debris then
+			local hit = debris:FindFirstChild(name, true)
+			if hit then return hit end
+		end
+		return WS:FindFirstChild(name, true)
+
+	elseif c == "#" then
+		local name = p:sub(2)
+		local cars = WS:FindFirstChild("__PLAYERCARS")
+		if cars then return cars:FindFirstChild(name, true) end
+		return nil
+
+	elseif c == "!" then
+		local key = p:sub(2)
+		local d = data(true)
+		local cj = type(d) == "table" and field(d, "CustomerJobs", nil) or nil
+		local jobs = array(field(cj, "ActiveJobs", nil), 8)
+
+		if key == "job" then
+			for _, j in ipairs(jobs) do
+				return tostring(field(j, "Id", ""))
+			end
+		elseif key == "offer" then
+			for _, o in ipairs(array(field(cj, "Offers", nil), 16)) do
+				return tostring(field(o, "Id", ""))
+			end
+		elseif key == "vehicle" then
+			for _, j in ipairs(jobs) do
+				return vehicleId(j)
+			end
+		elseif key == "car" then
+			for _, j in ipairs(jobs) do
+				local car = findCar(j)
+				if car then return car end
+			end
+		elseif key == "inv" or key == "item" then
+			for _, item in ipairs(array(field(d, "Inventory", nil), 250)) do
+				local md = field(item, "Metadata", nil)
+				return tostring(field(item, "UUID", field(md, "UUID", "")))
+			end
+		end
+		return nil
+	end
+
+	return nil
+end
 
 local function parseArgs(raw)
 	local parts = {}
@@ -990,16 +1050,29 @@ local function parseArgs(raw)
 	end
 	local target = table.remove(parts, 1)
 	local args = {}
+
 	for _, p in ipairs(parts) do
-		if p == "true" then
+		local c = p:sub(1, 1)
+		if c == "@" or c == "#" or c == "!" then
+			local v = resolveToken(p)
+			if v == nil or v == "" then
+				srvLog("[ARG] unresolved " .. p .. " - call cancelled")
+				return nil, nil
+			end
+			srvLog("[ARG] " .. p .. " -> " .. tostring(v))
+			args[#args + 1] = v
+		elseif p == "true" then
 			args[#args + 1] = true
 		elseif p == "false" then
 			args[#args + 1] = false
+		elseif p == "nil" then
+			args[#args + 1] = nil
 		else
 			local n = tonumber(p)
 			args[#args + 1] = n or p
 		end
 	end
+
 	return target, args
 end
 
@@ -1118,7 +1191,7 @@ btn("COPY", carTab, 360, 398, 70, 24, C.accent).MouseButton1Click:Connect(functi
 	carStatus.Text = ok and "copied" or "copy failed"
 end)
 
--- ================= SERVER console logic =================
+-- ================= SERVER console (normal mode) =================
 
 local function srvRefresh()
 	local text = #srvLines > 0 and table.concat(srvLines, "\n") or "(empty)"
@@ -1140,8 +1213,8 @@ local function srvInvoke()
 		local ok, a, b, c, d = pcall(function()
 			return r:InvokeServer(unpackFn(args))
 		end)
-		local res = fmtReturns(ok, a, b, c, d)
-		srvLog("[ASK] " .. target .. " (" .. #args .. " args) -> " .. res)
+		srvLog("[ASK] " .. target .. " (" .. #args .. " args) -> "
+			.. fmtReturns(ok, a, b, c, d))
 		srvStatus.Text = ok and "answer received" or "error received"
 		srvRefresh()
 	end)
@@ -1203,22 +1276,34 @@ local function srvModule()
 	end)
 end
 
-local function srvNilProbe()
-	local target = parseArgs(srvInput.Text)
-	if not target then return end
-	local r = findRemote(target)
-	if not r then
-		srvStatus.Text = "no remote: " .. tostring(target)
-		srvLog("[NIL] " .. target .. " -> REMOTE NOT FOUND")
-		return
+local function srvDataDump()
+	local d = data(true)
+	local lines, seen = {}, {}
+
+	local function walk(t, path, depth)
+		if type(t) ~= "table" or depth > 3 or #lines > 350 then return end
+		if seen[t] then return end
+		seen[t] = true
+		for k, v in pairs(t) do
+			local val
+			if type(v) == "table" then
+				local n = 0
+				for _ in pairs(v) do n = n + 1 end
+				val = "table{" .. n .. "}"
+			else
+				val = tostring(v)
+			end
+			lines[#lines + 1] = path .. "." .. tostring(k) .. " = " .. val
+			if type(v) == "table" and depth < 3 then
+				walk(v, path .. "." .. tostring(k), depth + 1)
+			end
+		end
 	end
 
-	task.spawn(function()
-		local ok, a, b = pcall(function() return r:InvokeServer() end)
-		srvLog("[NIL] " .. target .. " (0 args) -> " .. fmtReturns(ok, a, b))
-		srvStatus.Text = ok and "answer received" or "error received"
-		srvRefresh()
-	end)
+	walk(d, "ClientData", 0)
+	for _, line in ipairs(lines) do srvLog("[DATA] " .. line) end
+	srvRefresh()
+	srvStatus.Text = #lines .. " lines"
 end
 
 local function srvDump()
@@ -1240,62 +1325,25 @@ local function srvDump()
 	srvStatus.Text = #lines .. " remotes"
 end
 
-local function srvAskAll()
-	local keywords = {
-		"buy", "auction", "upgrade", "tune", "car", "vehicle", "job",
-		"part", "repair", "install", "detach", "store", "shop",
-		"purchase", "bid", "sell", "order", "deliver",
-	}
-	local found = {}
-	for _, c in ipairs(RS:GetDescendants()) do
-		local ok, isFn = pcall(function() return c:IsA("RemoteFunction") end)
-		if ok and isFn then
-			local low = c.Name:lower()
-			for _, k in ipairs(keywords) do
-				if low:find(k) then
-					found[#found + 1] = c
-					break
-				end
-			end
-		end
-	end
-
-	srvLog("[ASKALL] probing " .. #found .. " remotes with 0 args")
-	srvRefresh()
-
-	task.spawn(function()
-		for i, c in ipairs(found) do
-			if i > 40 then break end
-			local ok, a, b = pcall(function() return c:InvokeServer() end)
-			srvLog("[ASKALL] " .. c:GetFullName() .. " -> "
-				.. fmtReturns(ok, a, b))
-			srvRefresh()
-			task.wait(0.12)
-		end
-		srvStatus.Text = "done"
-	end)
-end
-
 btn("INVOKE", srvTab, 8, 374, 84, 24, C.accent).MouseButton1Click:Connect(srvInvoke)
 btn("FIRE", srvTab, 98, 374, 78, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(srvFire)
 btn("MODULE", srvTab, 182, 374, 84, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(srvModule)
-btn("NIL", srvTab, 272, 374, 70, 24, Color3.fromRGB(150, 90, 70)).MouseButton1Click:Connect(srvNilProbe)
+btn("DATA", srvTab, 272, 374, 70, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(srvDataDump)
 btn("DUMP", srvTab, 348, 374, 70, 24, C.surf).MouseButton1Click:Connect(srvDump)
-btn("ASKALL", srvTab, 424, 374, 78, 24, Color3.fromRGB(150, 120, 60)).MouseButton1Click:Connect(srvAskAll)
-btn("CLEAR", srvTab, 508, 374, 70, 24, C.surf).MouseButton1Click:Connect(function()
+btn("CLEAR", srvTab, 424, 374, 70, 24, C.surf).MouseButton1Click:Connect(function()
 	srvLines = {}
 	srvOut.Text = "(empty)"
 	srvInput.Text = ""
 	srvStatus.Text = "idle"
 end)
-btn("COPY", srvTab, 584, 374, 60, 24, C.accent).MouseButton1Click:Connect(function()
+btn("COPY", srvTab, 500, 374, 70, 24, C.accent).MouseButton1Click:Connect(function()
 	local ok = false
 	if type(setclipboard) == "function" then ok = pcall(setclipboard, srvOut.Text) end
 	if not ok and type(toclipboard) == "function" then ok = pcall(toclipboard, srvOut.Text) end
 	srvStatus.Text = ok and "copied" or "copy failed"
 end)
 
--- ================= header copy =================
+-- ================= header copy / drag =================
 
 local function clip(text)
 	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
@@ -1362,9 +1410,9 @@ local function refreshJobUI()
 	srvRefresh()
 end
 
-log("r6 ready · auto OFF")
+log("r7 ready · normal server mode")
 log("JOB / CAR / GO / SERVER tabs")
-log("SERVER: INVOKE / FIRE / MODULE / NIL / ASKALL")
+log("tokens: !job !offer !car !inv @Part #Car")
 
 task.spawn(function()
 	while not gui.Parent do task.wait() end
