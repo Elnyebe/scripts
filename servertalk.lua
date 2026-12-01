@@ -1,5 +1,5 @@
--- SERVER TALK compact sidebar tabs · INV dump + ATTRS probe + copy fallback
-print("[ServerTalk] ATTRS probe loading")
+-- SERVER TALK compact sidebar tabs · INVJOB token + ATTRS probe + copy fallback
+print("[ServerTalk] INVJOB loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -526,6 +526,34 @@ local function resolveToken(p)
 				if c then return c end
 			end
 
+		elseif key:sub(1, 7) == "invjob:" then
+			local body, idx = parseIndexedToken(key:sub(8))
+			local wantName = canon(body)
+			local jid = job and field(job, "Id", nil) or nil
+			local n = 0
+
+			for _, item in ipairs(array(field(d, "Inventory", nil), 250)) do
+				local cjid = pfield(item, "CustomerJobId", nil)
+
+				if cjid ~= nil then
+					local matchJob = (not jid) or (tostring(cjid) == tostring(jid))
+					local md = pfield(item, "Metadata", nil)
+					local iid = pfield(item, "ItemId", pfield(md, "ItemId", nil))
+					local matchName = (not wantName)
+						or (canon(iid) == wantName)
+						or (type(iid) == "string" and iid:find(wantName, 1, true) ~= nil)
+
+					if matchJob and matchName then
+						n = n + 1
+						if not idx or n == idx then
+							return tostring(pfield(item, "UUID", pfield(md, "UUID", "")))
+						end
+					end
+				end
+			end
+
+			return nil
+
 		elseif key:sub(1, 3) == "inv" or key:sub(1, 4) == "item" then
 			local _, idx = parseIndexedToken(key)
 			local n = 0
@@ -922,7 +950,7 @@ local scriptOut = textBox(tabs.SCRIPT, 4, 216, 392, 88, "script log")
 local dataOut = textBox(tabs.DATA, 4, 30, 392, 88, "data log")
 
 local info = Instance.new("TextLabel")
-info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nATTR | !loose:Wiring#2\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil\n!inv  !inv#2  !item#3\n\nSERVER has ATTR and ATTRS buttons"
+info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nATTR | !loose:Wiring#2\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil\n!inv  !inv#2  !item#3\n!invjob:Name  !invjob:Name#2\n\nSERVER has ATTR and ATTRS buttons"
 info.Position = UDim2.fromOffset(4, 122)
 info.Size = UDim2.fromOffset(392, 176)
 info.BackgroundTransparency = 1
@@ -1445,6 +1473,8 @@ local function invDump()
 			.. tostring(pfield(item, "Class", pfield(md, "Class", "?")))
 			.. " owner="
 			.. tostring(pfield(item, "OwnerUID", pfield(md, "OwnerUID", "?")))
+			.. " job="
+			.. tostring(pfield(item, "CustomerJobId", pfield(md, "CustomerJobId", "-")))
 			.. " name="
 			.. tostring(pfield(item, "Name", pfield(md, "Name", "?")))
 		)
@@ -1607,9 +1637,10 @@ end)
 
 showTab("SERVER")
 
-talk("SERVER TALK ATTRS ready")
+talk("SERVER TALK INVJOB ready")
+talk("!invjob:Name only matches the active job's CustomerJobId")
 talk("SERVER tab: ATTR dumps one token, ATTRS dumps all loose attributes")
-talk("DATA tab: DATA TASK PARTS DUMP LOOSE INV COPY CLEAR")
+talk("DATA tab now prints job= in INV")
 talk("COPY selects text if clipboard is blocked")
 
 boot.Visible = false
