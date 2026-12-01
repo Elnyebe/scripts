@@ -791,6 +791,16 @@ Instance.new("UICorner", content).CornerRadius = UDim.new(0, 5)
 
 local tabs, tabBtns = {}, {}
 
+local function switchTab(name)
+	for k, p in pairs(tabs) do p.Visible = (k == name) end
+
+	for k, b in pairs(tabBtns) do
+		local c = (k == name) and C.accent or C.surf
+		pcall(function() b:SetAttribute("BaseColor", c) end)
+		b.BackgroundColor3 = c
+	end
+end
+
 for i, name in ipairs({ "SERVER", "SCRIPT", "DATA" }) do
 	local p = Instance.new("Frame")
 	p.Size = UDim2.fromScale(1, 1)
@@ -856,16 +866,6 @@ end
 
 local function clearInput()
 	input.Text = ""
-end
-
-local function switchTab(name)
-	for k, p in pairs(tabs) do p.Visible = (k == name) end
-
-	for k, b in pairs(tabBtns) do
-		local c = (k == name) and C.accent or C.surf
-		pcall(function() b:SetAttribute("BaseColor", c) end)
-		b.BackgroundColor3 = c
-	end
 end
 
 local function performCall(mode, raw)
