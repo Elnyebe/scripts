@@ -1,7 +1,7 @@
 -- ListModelsServer.server.lua · r8 modular loader
 print("[JobBot] r8 loader · ListModelsServer.server.lua")
 
-local BASE = "https://raw.githubusercontent.com/Elnyebe/scripts/refs/heads/main/ListModelsServer.server.lua"
+local BASE = "https://raw.githubusercontent.com/Elnyebe/scripts/refs/heads/main/"
 local moduleOrder = { "core", "ui", "server", "car", "go", "job" }
 
 local Players = game:GetService("Players")
