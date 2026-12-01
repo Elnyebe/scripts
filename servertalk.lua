@@ -1,4 +1,4 @@
--- SERVER TALK standalone · strict installed/loose part tokens + PARTS dump
+-- SERVER TALK standalone · script runner + strict installed/loose part tokens
 print("[ServerTalk] standalone loading")
 
 local Players = game:GetService("Players")
@@ -56,7 +56,7 @@ local refresh = function() end
 
 local function talk(msg)
 	lines[#lines + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
-	if #lines > 500 then table.remove(lines, 1) end
+	if #lines > 600 then table.remove(lines, 1) end
 	if refresh then pcall(refresh) end
 end
 
@@ -117,6 +117,10 @@ local function fmtReturns(ok, ...)
 	end
 
 	return table.concat(out, " ")
+end
+
+local function trim(s)
+	return tostring(s):gsub("^%s+", ""):gsub("%s+$", "")
 end
 
 local function field(t, k, d)
@@ -230,7 +234,7 @@ local function instLabel(v)
 	return tostring(v)
 end
 
-local function resolveIn(root, cat, skip)
+local function resolveIn(root, cat, skip, want)
 	if not root or not cat then return nil end
 
 	local function scan(r, extraSkip)
@@ -241,6 +245,8 @@ local function resolveIn(root, cat, skip)
 		end)
 
 		if not okDesc then return nil end
+
+		local found = 0
 
 		for _, d in ipairs(desc) do
 			local skipIt = false
@@ -260,7 +266,8 @@ local function resolveIn(root, cat, skip)
 						p = p.Parent
 					end
 
-					return top
+					found = found + 1
+					if not want or found == want then return top end
 				end
 			end
 		end
@@ -270,12 +277,12 @@ local function resolveIn(root, cat, skip)
 
 	local misc = root:FindFirstChild("Misc")
 	if misc then
-		local hit = scan(misc)
+		local hit = scan(misc, nil, want)
 		if hit then return hit end
-		return scan(root, misc)
+		return scan(root, misc, want)
 	end
 
-	return scan(root)
+	return scan(root, nil, want)
 end
 
 local function safeRequire(inst)
@@ -386,25 +393,40 @@ local function findModule(name)
 	return nil
 end
 
+local function parseIndexedToken(body)
+	local name, idx = body:match("^(.-)#(%d+)$")
+	return name or body, idx and tonumber(idx) or nil
+end
+
 local function resolveToken(p)
 	local c = p:sub(1, 1)
 
 	if c == "@" then
-		local name = p:sub(2)
+		local body, idx = parseIndexedToken(p:sub(2))
 		local debris = WS:FindFirstChild("__DEBRIS")
 		local loose = debris and debris:FindFirstChild("LooseParts")
 
 		if loose then
-			local hit = loose:FindFirstChild(name, true)
-			if hit then return hit end
+			if idx then
+				local n = 0
+				for _, d in ipairs(loose:GetDescendants()) do
+					if d.Name == body then
+						n = n + 1
+						if n == idx then return d end
+					end
+				end
+			else
+				local hit = loose:FindFirstChild(body, true)
+				if hit then return hit end
+			end
 		end
 
 		if debris then
-			local hit = debris:FindFirstChild(name, true)
+			local hit = debris:FindFirstChild(body, true)
 			if hit then return hit end
 		end
 
-		return WS:FindFirstChild(name, true)
+		return WS:FindFirstChild(body, true)
 
 	elseif c == "#" then
 		local name = p:sub(2)
@@ -423,25 +445,29 @@ local function resolveToken(p)
 		local misc = car and car:FindFirstChild("Misc")
 
 		if key:sub(1, 5) == "part:" then
-			return resolveIn(car, canon(key:sub(6)))
+			local body, idx = parseIndexedToken(key:sub(6))
+			return resolveIn(car, canon(body), nil, idx)
 
 		elseif key:sub(1, 7) == "engine:" then
+			local body, idx = parseIndexedToken(key:sub(8))
 			local engine = misc and misc:FindFirstChild("Engine")
-			return resolveIn(engine, canon(key:sub(8)))
+			return resolveIn(engine, canon(body), nil, idx)
 
 		elseif key:sub(1, 8) == "chassis:" then
+			local body, idx = parseIndexedToken(key:sub(9))
 			local chassis = misc
 				and (misc:FindFirstChild("ChassisParts") or misc:FindFirstChild("PartSlot"))
-			return resolveIn(chassis, canon(key:sub(9)))
+			return resolveIn(chassis, canon(body), nil, idx)
 
 		elseif key:sub(1, 6) == "loose:" then
-			local cat = canon(key:sub(7))
+			local body, idx = parseIndexedToken(key:sub(7))
+			local cat = canon(body)
 			local debris = WS:FindFirstChild("__DEBRIS")
-			local hit = resolveIn(debris, cat)
+			local hit = resolveIn(debris, cat, nil, idx)
 			if hit then return hit end
 
 			local cars = WS:FindFirstChild("__PLAYERCARS")
-			return resolveIn(WS, cat, cars)
+			return resolveIn(WS, cat, cars, idx)
 
 		elseif key == "job" then
 			for _, j in ipairs(jobs) do
@@ -479,8 +505,8 @@ end
 
 local function parseArgs(raw)
 	local parts = {}
-	for p in raw:gmatch("[^|]+") do
-		p = p:gsub("^%s+", ""):gsub("%s+$", "")
+	for p in tostring(raw or ""):gmatch("[^|]+") do
+		p = trim(p)
 		if p ~= "" then parts[#parts + 1] = p end
 	end
 
@@ -542,6 +568,38 @@ end
 local function argCount(args)
 	if type(args) ~= "table" then return 0 end
 	return args.n or #args
+end
+
+local function splitN(raw, n)
+	local out = {}
+	local pos = 1
+
+	for _ = 1, n do
+		local s, e = raw:find("|", pos, true)
+		if not s then
+			out[#out + 1] = trim(raw:sub(pos))
+			pos = #raw + 1
+			break
+		end
+
+		out[#out + 1] = trim(raw:sub(pos, s - 1))
+		pos = e + 1
+	end
+
+	if pos <= #raw then
+		out[#out + 1] = trim(raw:sub(pos))
+	end
+
+	return out
+end
+
+local function splitLines(raw)
+	local out = {}
+	for line in tostring(raw or ""):gmatch("[^\r\n]+") do
+		line = trim(line)
+		if line ~= "" then out[#out + 1] = line end
+	end
+	return out
 end
 
 local function btn(text, parent, x, y, w, h, color)
@@ -611,6 +669,28 @@ local function inputBox(parent, x, y, w, h, ph)
 	return b
 end
 
+local function codeBox(parent, x, y, w, h, ph)
+	local b = Instance.new("TextBox")
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h)
+	b.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.Code
+	b.TextSize = 9
+	b.TextXAlignment = Enum.TextXAlignment.Left
+	b.TextYAlignment = Enum.TextYAlignment.Top
+	b.TextWrapped = true
+	b.TextColor3 = Color3.fromRGB(210, 230, 255)
+	b.ClearTextOnFocus = false
+	b.PlaceholderText = ph or ""
+	b.Parent = parent
+
+	pcall(function() b.MultiLine = true end)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+
+	return b
+end
+
 local function clip(text)
 	if type(setclipboard) == "function" and pcall(setclipboard, text) then
 		return true
@@ -634,7 +714,7 @@ local function copy(text, b, label)
 	return ok
 end
 
-local W, H = 760, 520
+local W, H = 760, 700
 
 local win = Instance.new("Frame")
 win.Position = UDim2.new(0, 20, 0, 40)
@@ -667,7 +747,7 @@ head.Parent = win
 Instance.new("UICorner", head).CornerRadius = UDim.new(0, 10)
 
 local title = Instance.new("TextLabel")
-title.Text = "SERVER TALK · NORMAL MODE"
+title.Text = "SERVER TALK · SCRIPT RUNNER"
 title.Position = UDim2.fromOffset(10, 0)
 title.Size = UDim2.fromOffset(260, 30)
 title.BackgroundTransparency = 1
@@ -698,7 +778,7 @@ content.Parent = win
 Instance.new("UICorner", content).CornerRadius = UDim.new(0, 7)
 
 local hint = Instance.new("TextLabel")
-hint.Text = "Tokens: !job !offer !vehicle !car !part:Name !engine:Name !chassis:Name !loose:Name @Name #Car nil   |   !part = installed · !loose = floor/loose"
+hint.Text = "Script: FIRE | Remote | args    ASK | Remote | args    MOD | Module.Func | args    WAIT | 0.2    REPEAT | 3 | FIRE | Remote | args    LOG | text"
 hint.Position = UDim2.fromOffset(8, 8)
 hint.Size = UDim2.fromOffset(728, 40)
 hint.BackgroundTransparency = 1
@@ -709,18 +789,52 @@ hint.TextXAlignment = Enum.TextXAlignment.Left
 hint.TextColor3 = C.muted
 hint.Parent = content
 
-local out = textBox(content, 8, 52, 728, 330, "server answers")
+local out = textBox(content, 8, 52, 728, 280, "server answers")
 
 local input = inputBox(
 	content,
 	8,
-	390,
+	340,
 	728,
-	26,
-	"RemoteName | arg1 | arg2     OR     Module.Func | arg1"
+	24,
+	"Single command: RemoteName | arg1 | arg2"
 )
 
 input.Text = ""
+
+local scriptLabel = Instance.new("TextLabel")
+scriptLabel.Text = "SCRIPT RUNNER · one command per line · -- comments allowed"
+scriptLabel.Position = UDim2.fromOffset(8, 370)
+scriptLabel.Size = UDim2.fromOffset(728, 16)
+scriptLabel.BackgroundTransparency = 1
+scriptLabel.Font = Enum.Font.Code
+scriptLabel.TextSize = 9
+scriptLabel.TextXAlignment = Enum.TextXAlignment.Left
+scriptLabel.TextColor3 = C.muted
+scriptLabel.Parent = content
+
+local scriptBox = codeBox(
+	content,
+	8,
+	388,
+	728,
+	170,
+	"FIRE | RepairPart | !loose:Block | Wear | nil"
+)
+
+local delayBox = inputBox(content, 8, 564, 70, 22, "delay")
+delayBox.Text = "0"
+
+local delayHint = Instance.new("TextLabel")
+delayHint.Text = "seconds between script lines"
+delayHint.Position = UDim2.fromOffset(84, 564)
+delayHint.Size = UDim2.fromOffset(300, 22)
+delayHint.BackgroundTransparency = 1
+delayHint.Font = Enum.Font.Code
+delayHint.TextSize = 9
+delayHint.TextXAlignment = Enum.TextXAlignment.Left
+delayHint.TextColor3 = C.muted
+delayHint.Parent = content
 
 refresh = function()
 	local text = #lines > 0 and table.concat(lines, "\n") or "(empty)"
@@ -731,32 +845,31 @@ local function clearInput()
 	input.Text = ""
 end
 
-local function invoke()
-	local target, args = parseArgs(input.Text)
-	clearInput()
-
+local function performCall(mode, raw)
+	local target, args = parseArgs(raw)
 	if not target then
-		status.Text = "call cancelled"
-		return
+		status.Text = "bad command"
+		talk("[" .. mode .. "] empty or invalid command")
+		return false
 	end
 
-	local r = findRemote(target)
-	if not r then
-		status.Text = "no remote: " .. tostring(target)
-		talk("[ASK] " .. target .. " -> REMOTE NOT FOUND")
-		return
-	end
+	if mode == "ASK" then
+		local r = findRemote(target)
+		if not r then
+			status.Text = "no remote: " .. tostring(target)
+			talk("[ASK] " .. target .. " -> REMOTE NOT FOUND")
+			return false
+		end
 
-	local okEvent, isEvent = pcall(function() return r:IsA("RemoteEvent") end)
-	if okEvent and isEvent then
-		status.Text = "this is an event - use FIRE"
-		talk("[ASK] " .. target .. " -> USE FIRE, NOT INVOKE")
-		return
-	end
+		local okEvent, isEvent = pcall(function() return r:IsA("RemoteEvent") end)
+		if okEvent and isEvent then
+			status.Text = "this is an event - use FIRE"
+			talk("[ASK] " .. target .. " -> USE FIRE, NOT INVOKE")
+			return false
+		end
 
-	status.Text = "calling " .. target
+		status.Text = "calling " .. target
 
-	task.spawn(function()
 		local ok, a, b, c, d, e = pcall(function()
 			return r:InvokeServer(unpackArgs(args))
 		end)
@@ -771,88 +884,70 @@ local function invoke()
 		)
 
 		status.Text = ok and "answer received" or "error received"
-	end)
-end
+		return ok
 
-local function fire()
-	local target, args = parseArgs(input.Text)
-	clearInput()
-
-	if not target then
-		status.Text = "call cancelled"
-		return
-	end
-
-	local r = findRemote(target)
-	if not r then
-		status.Text = "no remote: " .. tostring(target)
-		talk("[FIRE] " .. target .. " -> REMOTE NOT FOUND")
-		return
-	end
-
-	local okFunc, isFunc = pcall(function() return r:IsA("RemoteFunction") end)
-	if okFunc and isFunc then
-		status.Text = "this is a function - use INVOKE"
-		talk("[FIRE] " .. target .. " -> USE INVOKE, NOT FIRE")
-		return
-	end
-
-	local ok, err = pcall(function()
-		r:FireServer(unpackArgs(args))
-	end)
-
-	talk(
-		"[FIRE] "
-		.. target
-		.. " ("
-		.. argCount(args)
-		.. " args) -> "
-		.. (ok and "sent" or ("ERR " .. tostring(err)))
-	)
-
-	status.Text = ok and "event fired" or "error received"
-end
-
-local function moduleCall()
-	local target, args = parseArgs(input.Text)
-	clearInput()
-
-	if not target then
-		status.Text = "call cancelled"
-		return
-	end
-
-	local parts = {}
-	for p in target:gmatch("[^%.]+") do
-		parts[#parts + 1] = p
-	end
-
-	local modName = table.remove(parts, 1)
-	local m = findModule(modName)
-
-	if not m then
-		status.Text = "no module: " .. tostring(modName)
-		talk("[MOD] " .. target .. " -> MODULE NOT FOUND")
-		return
-	end
-
-	local fn = m
-	for _, k in ipairs(parts) do
-		if type(fn) ~= "table" then
-			status.Text = "bad path"
-			talk("[MOD] " .. target .. " -> BAD PATH")
-			return
+	elseif mode == "FIRE" then
+		local r = findRemote(target)
+		if not r then
+			status.Text = "no remote: " .. tostring(target)
+			talk("[FIRE] " .. target .. " -> REMOTE NOT FOUND")
+			return false
 		end
-		fn = fn[k]
-	end
 
-	if type(fn) ~= "function" then
-		status.Text = "not a function"
-		talk("[MOD] " .. target .. " -> NOT A FUNCTION")
-		return
-	end
+		local okFunc, isFunc = pcall(function() return r:IsA("RemoteFunction") end)
+		if okFunc and isFunc then
+			status.Text = "this is a function - use ASK"
+			talk("[FIRE] " .. target .. " -> USE ASK, NOT FIRE")
+			return false
+		end
 
-	task.spawn(function()
+		local ok, err = pcall(function()
+			r:FireServer(unpackArgs(args))
+		end)
+
+		talk(
+			"[FIRE] "
+			.. target
+			.. " ("
+			.. argCount(args)
+			.. " args) -> "
+			.. (ok and "sent" or ("ERR " .. tostring(err)))
+		)
+
+		status.Text = ok and "event fired" or "error received"
+		return ok
+
+	elseif mode == "MOD" then
+		local parts = {}
+		for p in target:gmatch("[^%.]+") do
+			parts[#parts + 1] = p
+		end
+
+		local modName = table.remove(parts, 1)
+		local m = findModule(modName)
+
+		if not m then
+			status.Text = "no module: " .. tostring(modName)
+			talk("[MOD] " .. target .. " -> MODULE NOT FOUND")
+			return false
+		end
+
+		local fn = m
+		for _, k in ipairs(parts) do
+			if type(fn) ~= "table" then
+				status.Text = "bad path"
+				talk("[MOD] " .. target .. " -> BAD PATH")
+				return false
+			end
+			fn = fn[k]
+		end
+
+		if type(fn) ~= "function" then
+			status.Text = "not a function"
+			talk("[MOD] " .. target .. " -> NOT A FUNCTION")
+			return false
+		end
+
 		local ok, a, b, c, d = pcall(function()
 			return fn(unpackArgs(args))
 		end)
@@ -867,7 +962,154 @@ local function moduleCall()
 		)
 
 		status.Text = ok and "module answered" or "module error"
+		return ok
+	end
+
+	return false
+end
+
+local runGen = 0
+
+local function execOne(line)
+	line = trim(line)
+	if line == "" or line:sub(1, 2) == "--" then return true end
+
+	local p = splitN(line, 1)
+	local mode = p[1]:upper()
+	local rest = p[2] or ""
+
+	if mode == "WAIT" then
+		local sec = tonumber(rest) or 0
+		if sec > 0 then task.wait(sec) else task.wait() end
+		talk("[WAIT] " .. tostring(sec))
+		return true
+
+	elseif mode == "LOG" then
+		talk("[LOG] " .. rest)
+		return true
+
+	elseif mode == "CLEAR" then
+		lines = {}
+		refresh()
+		return true
+
+	elseif mode == "REPEAT" then
+		local q = splitN(rest, 1)
+		local count = math.min(math.max(tonumber(q[1]) or 1, 1), 100)
+		local inner = q[2] or ""
+
+		for _ = 1, count do
+			execOne(inner)
+		end
+
+		return true
+
+	elseif mode == "ASK" or mode == "INVOKE" then
+		return performCall("ASK", rest)
+
+	elseif mode == "FIRE" then
+		return performCall("FIRE", rest)
+
+	elseif mode == "MOD" or mode == "MODULE" then
+		return performCall("MOD", rest)
+	end
+
+	talk("[RUN] unknown mode: " .. mode .. " | " .. line)
+	return false
+end
+
+local function runScript()
+	runGen = runGen + 1
+	local my = runGen
+
+	local cmds = splitLines(scriptBox.Text)
+	if #cmds == 0 then
+		talk("[RUN] empty script")
+		return
+	end
+
+	local delay = tonumber(delayBox.Text) or 0
+	if delay < 0 then delay = 0 end
+
+	talk("[RUN] start · " .. #cmds .. " lines · delay=" .. tostring(delay))
+
+	task.spawn(function()
+		for i, line in ipairs(cmds) do
+			if my ~= runGen then return end
+
+			status.Text = "RUN " .. i .. "/" .. #cmds .. " · " .. line:sub(1, 28)
+
+			local ok = execOne(line)
+			if not ok then
+				talk("[RUN] failed line " .. i .. ": " .. line)
+			end
+
+			if delay > 0 then
+				task.wait(delay)
+			else
+				task.wait()
+			end
+		end
+
+		if my == runGen then
+			status.Text = "run done"
+			talk("[RUN] done")
+		end
 	end)
+end
+
+local function stopScript()
+	runGen = runGen + 1
+	status.Text = "run stopped"
+	talk("[RUN] stopped")
+end
+
+local function loadRepairExample()
+	scriptBox.Text = table.concat({
+		"-- WEAR PASS",
+		"FIRE | RepairPart | !loose:Block | Wear | nil",
+		"FIRE | RepairPart | !loose:Transmission | Wear | nil",
+		"FIRE | RepairPart | !loose:Radiator | Wear | nil",
+		"FIRE | RepairPart | !loose:ValveCover | Wear | nil",
+		"FIRE | RepairPart | !loose:IntakeManifold | Wear | nil",
+		"FIRE | RepairPart | !loose:Intercooler | Wear | nil",
+		"FIRE | RepairPart | !loose:Wiring | Wear | nil",
+		"FIRE | RepairPart | !loose:ECU | Wear | nil",
+		"WAIT | 0.2",
+		"-- RUST PASS",
+		"FIRE | RepairPart | !loose:Block | Rust | nil",
+		"FIRE | RepairPart | !loose:Transmission | Rust | nil",
+		"FIRE | RepairPart | !loose:Radiator | Rust | nil",
+		"FIRE | RepairPart | !loose:ValveCover | Rust | nil",
+		"FIRE | RepairPart | !loose:IntakeManifold | Rust | nil",
+		"FIRE | RepairPart | !loose:Intercooler | Rust | nil",
+		"FIRE | RepairPart | !loose:Wiring | Rust | nil",
+		"FIRE | RepairPart | !loose:ECU | Rust | nil",
+		"WAIT | 0.2",
+		"-- BATTERY ONLY IF Damage < 100",
+		"FIRE | RepairPart | !loose:Battery | Charge | nil",
+	}, "\n")
+
+	talk("[EXAMPLE] repair script loaded")
+	status.Text = "repair example loaded"
+end
+
+local function invokeButton()
+	local raw = input.Text
+	clearInput()
+	task.spawn(function() performCall("ASK", raw) end)
+end
+
+local function fireButton()
+	local raw = input.Text
+	clearInput()
+	task.spawn(function() performCall("FIRE", raw) end)
+end
+
+local function moduleButton()
+	local raw = input.Text
+	clearInput()
+	task.spawn(function() performCall("MOD", raw) end)
 end
 
 local function dataDump()
@@ -1014,33 +1256,49 @@ local function remoteDump()
 	status.Text = #found .. " remotes"
 end
 
-btn("INVOKE", content, 8, 456, 70, 24, C.accent).MouseButton1Click:Connect(invoke)
-btn("FIRE", content, 82, 456, 56, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(fire)
-btn("MODULE", content, 142, 456, 70, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(moduleCall)
-btn("DATA", content, 216, 456, 54, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
-btn("TASK", content, 274, 456, 54, 24, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(taskDump)
-btn("PARTS", content, 332, 456, 58, 24, Color3.fromRGB(170, 90, 90)).MouseButton1Click:Connect(partsDump)
-btn("DUMP", content, 394, 456, 54, 24, C.surf).MouseButton1Click:Connect(remoteDump)
-btn("CLEAR", content, 452, 456, 54, 24, C.surf).MouseButton1Click:Connect(function()
+btn("INVOKE", content, 8, 592, 70, 24, C.accent).MouseButton1Click:Connect(invokeButton)
+btn("FIRE", content, 82, 592, 56, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(fireButton)
+btn("MODULE", content, 142, 592, 70, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(moduleButton)
+btn("DATA", content, 216, 592, 54, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
+btn("TASK", content, 274, 592, 54, 24, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(taskDump)
+btn("PARTS", content, 332, 592, 58, 24, Color3.fromRGB(170, 90, 90)).MouseButton1Click:Connect(partsDump)
+btn("DUMP", content, 394, 592, 54, 24, C.surf).MouseButton1Click:Connect(remoteDump)
+btn("CLEAR", content, 452, 592, 54, 24, C.surf).MouseButton1Click:Connect(function()
 	lines = {}
 	out.Text = "(empty)"
 	clearInput()
 	status.Text = "idle"
 end)
 
-local copyViewBtn = btn("COPY", content, 510, 456, 60, 24, C.accent)
+local copyViewBtn = btn("COPY", content, 510, 592, 60, 24, C.accent)
 copyViewBtn.MouseButton1Click:Connect(function()
 	local ok = copy(out.Text, copyViewBtn, "COPY")
 	status.Text = ok and "copied view" or "copy failed"
 end)
 
-local copyAllBtn = btn("COPY ALL", content, 574, 456, 76, 24, Color3.fromRGB(65, 85, 145))
+local copyAllBtn = btn("COPY ALL", content, 574, 592, 76, 24, Color3.fromRGB(65, 85, 145))
 copyAllBtn.MouseButton1Click:Connect(function()
 	local ok = copy(table.concat(lines, "\n"), copyAllBtn, "COPY ALL")
 	status.Text = ok and "copied all" or "copy failed"
 end)
 
+btn("RUN", content, 8, 622, 70, 24, Color3.fromRGB(45, 120, 70)).MouseButton1Click:Connect(runScript)
+btn("STOP", content, 82, 622, 56, 24, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(stopScript)
+btn("EXAMPLE", content, 142, 622, 70, 24, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(loadRepairExample)
+
+local copyScriptBtn = btn("COPY SCRIPT", content, 216, 622, 92, 24, Color3.fromRGB(65, 85, 145))
+copyScriptBtn.MouseButton1Click:Connect(function()
+	local ok = copy(scriptBox.Text, copyScriptBtn, "COPY SCRIPT")
+	status.Text = ok and "copied script" or "copy failed"
+end)
+
+btn("CLEAR SCRIPT", content, 312, 622, 96, 24, C.surf).MouseButton1Click:Connect(function()
+	scriptBox.Text = ""
+	status.Text = "script cleared"
+end)
+
 btn("X", head, 720, 3, 30, 24, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(function()
+	runGen = runGen + 1
 	pcall(function() gui.Parent = nil end)
 	gui:Destroy()
 end)
@@ -1083,10 +1341,11 @@ UIS.InputEnded:Connect(function(inputObj)
 	end
 end)
 
-talk("SERVER TALK ready · strict part tokens")
-talk("New: !engine:Name / !chassis:Name / PARTS button")
-talk("Example: DetachEnginePart | !engine:ExhaustManifold")
-talk("Example: DetachChassisPart | !chassis:ECU")
+talk("SERVER TALK ready · script runner loaded")
+talk("Script modes: FIRE / ASK / MOD / WAIT / REPEAT / LOG")
+talk("Tokens: !part:Name !engine:Name !chassis:Name !loose:Name#2 #ExactName")
+talk("Click EXAMPLE to load the repair script")
+talk("RUN executes line-by-line · STOP aborts")
 
 boot.Visible = false
 
