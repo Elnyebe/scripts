@@ -1,5 +1,5 @@
--- Remote Job Bot r4 · captured remote flow, no client docking
-print("[JobBot] r4 loading")
+-- Remote Job Bot r5 · auto OFF · JOB + CAR sniper tabs
+print("[JobBot] r5 loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -20,12 +20,10 @@ local boot = Instance.new("TextLabel")
 boot.Position = UDim2.fromOffset(10, 10)
 boot.Size = UDim2.fromOffset(520, 48)
 boot.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
-boot.BorderSizePixel = 0
 boot.Font = Enum.Font.Code
 boot.TextSize = 11
 boot.TextWrapped = true
 boot.TextXAlignment = Enum.TextXAlignment.Left
-boot.TextYAlignment = Enum.TextYAlignment.Top
 boot.TextColor3 = Color3.fromRGB(255, 120, 120)
 boot.Text = "BOOT..."
 boot.ZIndex = 100
@@ -36,7 +34,9 @@ local bootOk, bootErr = pcall(function()
 local old = playerGui:FindFirstChild("RemoteJobGui")
 if old and old ~= gui then old:Destroy() end
 
--- ================= services / remotes =================
+local unpackFn = unpack or table.unpack
+
+-- ================= remotes =================
 
 local function safeRequire(inst)
 	if not inst then return nil end
@@ -71,13 +71,12 @@ local Modules = PS:FindFirstChild("Modules")
 local Shared = RS:FindFirstChild("Shared")
 
 local ClientData = safeRequire(Modules and Modules:FindFirstChild("ClientData"))
-local CarPartCmds = safeRequire(Modules and Modules:FindFirstChild("CarPartCmds"))
 local CarAssembly = safeRequire(Shared and Shared:FindFirstChild("CarAssembly"))
 local PartCondition = safeRequire(Shared and Shared:FindFirstChild("PartCondition"))
 
 -- ================= state =================
 
-local S = { auto = true, busy = false, action = "start" }
+local S = { auto = false, busy = false, action = "off" }
 local logs, taskLines = {}, {}
 local LOG_MAX = 300
 local tracked = {}
@@ -132,7 +131,7 @@ local function alive(inst)
 	return ok and p ~= nil
 end
 
--- ================= client data =================
+-- ================= data =================
 
 local cache = { at = 0, d = nil }
 
@@ -195,7 +194,7 @@ local function vehicleId(job)
 	return catOf(field(job, "Vehicle", nil))
 end
 
--- ================= car / part discovery =================
+-- ================= parts =================
 
 local KNOWN = {
 	Battery = true, Block = true, EngineBlock = true, Radiator = true,
@@ -324,8 +323,7 @@ local function deficit(inst, sector)
 	local d, r = damage(inst), rust(inst)
 	if sector == "Rust" then return r end
 	if sector == "Wear" then return math.max(0, 100 - d - r) end
-	if sector == "Charge" then return math.max(0, 100 - d) end
-	return 0
+	return math.max(0, 100 - d)
 end
 
 local function repairable(inst, cat)
@@ -347,7 +345,7 @@ local function cleanEnough(e)
 	return repairable(e.inst, e.cat) <= 0
 end
 
--- ================= teardown =================
+-- ================= teardown / repair / install =================
 
 local DETACH_ORDER = {
 	"Battery", "Wiring", "ECU", "IntakeManifold", "ExhaustManifold",
@@ -384,16 +382,12 @@ local function teardown(car)
 		end
 		if not did then break end
 	end
-	local left = #installedParts(car)
-	log("teardown done · left " .. tostring(left))
+	log("teardown done · left " .. tostring(#installedParts(car)))
 end
-
--- ================= repair =================
 
 local function fireRepair(e, sector)
 	if not R.Repair then return false end
-	local ok = pcall(function() R.Repair:FireServer(e.inst, sector, nil) end)
-	return ok
+	return pcall(function() R.Repair:FireServer(e.inst, sector, nil) end)
 end
 
 local function waitClean(timeout)
@@ -410,7 +404,6 @@ local function waitClean(timeout)
 end
 
 local function repairAll()
-	-- pass 1: wear
 	local n = 0
 	for _, e in ipairs(looseList(true)) do
 		if e.cat ~= "Battery" and not scrapped(e.cat, damage(e.inst))
@@ -421,7 +414,6 @@ local function repairAll()
 	log("wear pass " .. n)
 	if n > 0 then task.wait(8) end
 
-	-- pass 2: rust
 	local m = 0
 	for _, e in ipairs(looseList(true)) do
 		if e.cat ~= "Battery" and not scrapped(e.cat, damage(e.inst))
@@ -430,28 +422,26 @@ local function repairAll()
 		end
 	end
 	log("rust pass " .. m)
+	log("clean " .. tostring(waitClean(14)))
 
-	local okClean = waitClean(14)
-	log("clean " .. tostring(okClean))
-
-	-- pass 3: battery charge only
-	local c = 0
+	local batteries, c = {}, 0
 	for _, e in ipairs(looseList(true)) do
 		if e.cat == "Battery" and damage(e.inst) < 100 then
-			if fireRepair(e, "Charge") then c = c + 1 end
+			if fireRepair(e, "Charge") then
+				c = c + 1
+				batteries[#batteries + 1] = e.inst
+			end
 		end
 	end
 	log("charge pass " .. c)
-	if c > 0 then
+
+	for _, inst in ipairs(batteries) do
 		local t0 = os.clock()
 		repeat
 			task.wait(0.5)
-		until damage((looseList(true)[1] or { inst = nil }).inst or game) >= 100
-			or os.clock() - t0 > 10
+		until damage(inst) >= 100 or os.clock() - t0 > 10
 	end
 end
-
--- ================= install =================
 
 local INSTALL_ORDER = {
 	"Block", "Transmission", "Radiator", "Battery", "ValveCover",
@@ -509,9 +499,7 @@ local function withdrawFor(cat)
 end
 
 local function installAll(car)
-	local order = {}
-	local extra = {}
-	local seenOrder = {}
+	local order, seenOrder, extra = {}, {}, {}
 	for _, c in ipairs(INSTALL_ORDER) do
 		order[#order + 1] = c
 		seenOrder[c] = true
@@ -526,8 +514,7 @@ local function installAll(car)
 		table.insert(order, math.max(1, #order), c)
 	end
 
-	local triedWithdraw = {}
-	local failed = {}
+	local triedWithdraw, failed = {}, {}
 
 	for pass = 1, 10 do
 		local set = installedCats(car)
@@ -535,8 +522,7 @@ local function installAll(car)
 
 		for _, cat in ipairs(order) do
 			if not set[cat] then
-				local found = nil
-				local hadAny = false
+				local found, hadAny = nil, false
 				for _, e in ipairs(looseList(true)) do
 					if e.cat == cat then
 						hadAny = true
@@ -570,9 +556,7 @@ local function installAll(car)
 
 	local set = installedCats(car)
 	for _, cat in ipairs(order) do
-		if not set[cat] and failed[cat] then
-			log("install blocked " .. cat)
-		end
+		if not set[cat] and failed[cat] then log("install blocked " .. cat) end
 	end
 end
 
@@ -581,8 +565,7 @@ end
 local function tasksDone(job)
 	local ts = array(field(job, "Tasks", nil), 64)
 	if #ts == 0 then return nil end
-	local any = false
-	local all = true
+	local any, all = false, true
 	for _, t in ipairs(ts) do
 		local f = field(t, "IsComplete", nil)
 		if f == nil then f = field(t, "Complete", nil) end
@@ -628,9 +611,8 @@ local function shouldComplete(job, id)
 	return true
 end
 
--- ================= job process =================
-
 local function process(job)
+	if not S.auto then return end
 	local id = tostring(field(job, "Id", "?"))
 	tracked = {}
 	taskLines = {}
@@ -655,7 +637,7 @@ local function process(job)
 
 	local done = false
 	local t0 = os.clock()
-	while os.clock() - t0 < 8 do
+	while S.auto and os.clock() - t0 < 8 do
 		local j = findActive(id)
 		local d = j and tasksDone(j)
 		if d == true then
@@ -692,7 +674,7 @@ local accepting = false
 local lastOffer, lastOfferAt = nil, 0
 
 local function tryAccept()
-	if accepting then return end
+	if accepting or not S.auto then return end
 	local off = firstOffer()
 	if not off then
 		S.action = "waiting"
@@ -716,7 +698,7 @@ local function tryAccept()
 end
 
 local function tick()
-	if working then return end
+	if not S.auto or working then return end
 
 	local job = activeJob()
 	if job then
@@ -731,7 +713,7 @@ local function tick()
 				if not ok then log("job error: " .. tostring(err)) end
 				working = false
 				S.busy = false
-				S.action = "idle"
+				S.action = S.auto and "idle" or "off"
 				task.wait(1)
 			end)
 		end
@@ -741,36 +723,29 @@ local function tick()
 	end
 end
 
--- ================= compact UI =================
+-- ================= UI =================
 
 local C = {
-	bg = Color3.fromRGB(16, 16, 20),
-	head = Color3.fromRGB(28, 28, 34),
-	panel = Color3.fromRGB(24, 24, 30),
-	surf = Color3.fromRGB(42, 42, 52),
-	hover = Color3.fromRGB(58, 58, 70),
-	text = Color3.fromRGB(236, 236, 242),
-	muted = Color3.fromRGB(140, 140, 155),
-	accent = Color3.fromRGB(90, 120, 255),
-	ok = Color3.fromRGB(80, 200, 120),
-	line = Color3.fromRGB(60, 60, 74),
+	bg = Color3.fromRGB(16, 16, 20), head = Color3.fromRGB(28, 28, 34),
+	panel = Color3.fromRGB(24, 24, 30), surf = Color3.fromRGB(42, 42, 52),
+	hover = Color3.fromRGB(58, 58, 70), text = Color3.fromRGB(236, 236, 242),
+	muted = Color3.fromRGB(140, 140, 155), accent = Color3.fromRGB(90, 120, 255),
+	ok = Color3.fromRGB(80, 200, 120), line = Color3.fromRGB(60, 60, 74),
 }
 
-local W, H = 640, 430
+local W, H = 760, 520
 
 local win = Instance.new("Frame")
-win.Position = UDim2.new(0, 24, 0, 46)
+win.Position = UDim2.new(0, 20, 0, 40)
 win.Size = UDim2.fromOffset(W, H)
 win.BackgroundColor3 = C.bg
 win.BorderSizePixel = 0
 win.Active = true
 win.Parent = gui
 Instance.new("UICorner", win).CornerRadius = UDim.new(0, 10)
-
 local grad = Instance.new("UIGradient", win)
 grad.Color = ColorSequence.new(Color3.fromRGB(22, 22, 30), Color3.fromRGB(12, 12, 16))
 grad.Rotation = 90
-
 local stroke = Instance.new("UIStroke", win)
 stroke.Color = C.line
 stroke.Thickness = 1
@@ -785,9 +760,9 @@ head.Parent = win
 Instance.new("UICorner", head).CornerRadius = UDim.new(0, 10)
 
 local title = Instance.new("TextLabel")
-title.Text = "REMOTE JOB BOT"
+title.Text = "JOB BOT  /  CAR SNIPER"
 title.Position = UDim2.fromOffset(10, 0)
-title.Size = UDim2.fromOffset(118, 30)
+title.Size = UDim2.fromOffset(170, 30)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -796,9 +771,9 @@ title.TextColor3 = C.text
 title.Parent = head
 
 local status = Instance.new("TextLabel")
-status.Text = "start"
-status.Position = UDim2.fromOffset(132, 0)
-status.Size = UDim2.fromOffset(190, 30)
+status.Text = "MANUAL - off"
+status.Position = UDim2.fromOffset(176, 0)
+status.Size = UDim2.fromOffset(150, 30)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Gotham
 status.TextSize = 10
@@ -825,24 +800,46 @@ local function btn(text, parent, x, y, w, h, color)
 	return b
 end
 
+local function textBox(parent, x, y, w, h, ph)
+	local b = Instance.new("TextBox")
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h)
+	b.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.Code
+	b.TextSize = 9
+	b.TextXAlignment = Enum.TextXAlignment.Left
+	b.TextYAlignment = Enum.TextYAlignment.Top
+	b.TextWrapped = true
+	b.TextColor3 = C.text
+	b.Text = ""
+	b.ClearTextOnFocus = false
+	b.PlaceholderText = ph or ""
+	b.Parent = parent
+	pcall(function() b.MultiLine = true end)
+	pcall(function() b.ReadOnly = true end)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	return b
+end
+
 local sidebar = Instance.new("Frame")
 sidebar.Position = UDim2.fromOffset(8, 38)
-sidebar.Size = UDim2.fromOffset(70, H - 46)
+sidebar.Size = UDim2.fromOffset(86, H - 46)
 sidebar.BackgroundColor3 = C.panel
 sidebar.BorderSizePixel = 0
 sidebar.Parent = win
 Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 7)
 
 local content = Instance.new("Frame")
-content.Position = UDim2.fromOffset(84, 38)
-content.Size = UDim2.fromOffset(W - 92, H - 46)
+content.Position = UDim2.fromOffset(100, 38)
+content.Size = UDim2.fromOffset(W - 108, H - 46)
 content.BackgroundColor3 = C.panel
 content.BorderSizePixel = 0
 content.Parent = win
 Instance.new("UICorner", content).CornerRadius = UDim.new(0, 7)
 
 local tabs, tabBtns = {}, {}
-local tabNames = { "LOG", "BAY", "GO" }
+local tabNames = { "JOB", "CAR", "GO" }
 for i, n in ipairs(tabNames) do
 	local t = Instance.new("Frame")
 	t.Size = UDim2.fromScale(1, 1)
@@ -850,7 +847,7 @@ for i, n in ipairs(tabNames) do
 	t.Visible = (i == 1)
 	t.Parent = content
 	tabs[n] = t
-	local b = btn(n, sidebar, 8, 8 + (i - 1) * 30, 54, 24, i == 1 and C.accent or C.surf)
+	local b = btn(n, sidebar, 8, 8 + (i - 1) * 30, 70, 24, i == 1 and C.accent or C.surf)
 	tabBtns[n] = b
 	b.MouseButton1Click:Connect(function()
 		for k, tab in pairs(tabs) do
@@ -860,51 +857,56 @@ for i, n in ipairs(tabNames) do
 	end)
 end
 
-local autoBtn = btn("AUTO ON", sidebar, 8, H - 38, 54, 26, Color3.fromRGB(45, 105, 65))
+local autoBtn = btn("AUTO OFF", sidebar, 8, H - 38, 70, 26, C.surf)
 autoBtn.MouseButton1Click:Connect(function()
 	S.auto = not S.auto
 	autoBtn.Text = S.auto and "AUTO ON" or "AUTO OFF"
 	autoBtn.BackgroundColor3 = S.auto and Color3.fromRGB(45, 105, 65) or C.surf
+	S.action = S.auto and "armed" or "off"
+	if S.auto then lastJob = nil end
+	status.Text = S.auto and "AUTO - armed" or "MANUAL - off"
 end)
 
-local logTab = tabs.LOG
-local logBox = Instance.new("TextBox")
-logBox.Position = UDim2.fromOffset(8, 8)
-logBox.Size = UDim2.new(1, -16, 1, -16)
-logBox.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
-logBox.BorderSizePixel = 0
-logBox.Font = Enum.Font.Code
-logBox.TextSize = 10
-logBox.TextXAlignment = Enum.TextXAlignment.Left
-logBox.TextYAlignment = Enum.TextYAlignment.Top
-logBox.TextWrapped = true
-logBox.TextColor3 = C.text
-logBox.Text = "(empty)"
-logBox.ClearTextOnFocus = false
-logBox.Parent = logTab
-pcall(function() logBox.MultiLine = true end)
-pcall(function() logBox.ReadOnly = true end)
-Instance.new("UICorner", logBox).CornerRadius = UDim.new(0, 6)
+-- JOB tab: log / tasks / bay in one place
+local jobTab = tabs.JOB
+local logBox = textBox(jobTab, 8, 8, 360, 292, "log")
+local taskBox = textBox(jobTab, 8, 308, 360, 158, "tasks")
+local bayBox = textBox(jobTab, 376, 8, 268, 458, "bay")
 
-local bayTab = tabs.BAY
-local bayInfo = Instance.new("TextLabel")
-bayInfo.Position = UDim2.fromOffset(10, 10)
-bayInfo.Size = UDim2.new(1, -20, 1, -20)
-bayInfo.BackgroundTransparency = 1
-bayInfo.Font = Enum.Font.Code
-bayInfo.TextSize = 10
-bayInfo.TextXAlignment = Enum.TextXAlignment.Left
-bayInfo.TextYAlignment = Enum.TextYAlignment.Top
-bayInfo.TextWrapped = true
-bayInfo.TextColor3 = C.text
-bayInfo.Text = "..."
-bayInfo.Parent = bayTab
+-- CAR tab
+local carTab = tabs.CAR
+local carOut = textBox(carTab, 8, 8, 636, 352, "scan results")
+local carInput = Instance.new("TextBox")
+carInput.Position = UDim2.fromOffset(8, 368)
+carInput.Size = UDim2.fromOffset(636, 24)
+carInput.BackgroundColor3 = C.surf
+carInput.BorderSizePixel = 0
+carInput.Font = Enum.Font.Code
+carInput.TextSize = 10
+carInput.TextColor3 = C.text
+carInput.PlaceholderText = "remote name | arg1 | arg2"
+carInput.ClearTextOnFocus = false
+carInput.Parent = carTab
+Instance.new("UICorner", carInput).CornerRadius = UDim.new(0, 5)
 
+local carStatus = Instance.new("TextLabel")
+carStatus.Position = UDim2.fromOffset(442, 398)
+carStatus.Size = UDim2.fromOffset(202, 24)
+carStatus.BackgroundTransparency = 1
+carStatus.Font = Enum.Font.Code
+carStatus.TextSize = 9
+carStatus.TextXAlignment = Enum.TextXAlignment.Left
+carStatus.TextTruncate = Enum.TextTruncate.AtEnd
+carStatus.TextColor3 = C.muted
+carStatus.Text = "idle"
+carStatus.Parent = carTab
+
+-- GO tab
 local goTab = tabs.GO
 local goInfo = Instance.new("TextLabel")
 goInfo.Text = "TravelToLocation"
-goInfo.Position = UDim2.fromOffset(10, 142)
-goInfo.Size = UDim2.new(1, -20, 0, 36)
+goInfo.Position = UDim2.fromOffset(8, 144)
+goInfo.Size = UDim2.fromOffset(636, 48)
 goInfo.BackgroundTransparency = 1
 goInfo.Font = Enum.Font.Code
 goInfo.TextSize = 10
@@ -921,7 +923,7 @@ local places = {
 for i, name in ipairs(places) do
 	local col = (i - 1) % 4
 	local row = math.floor((i - 1) / 4)
-	local b = btn(name, goTab, 10 + col * 132, 10 + row * 32, 124, 26, C.surf)
+	local b = btn(name, goTab, 8 + col * 160, 8 + row * 32, 152, 26, C.surf)
 	b.MouseButton1Click:Connect(function()
 		local ok, a = pcall(function()
 			if R.Travel then return R.Travel:InvokeServer(name) end
@@ -932,19 +934,19 @@ for i, name in ipairs(places) do
 end
 
 local travelBox = Instance.new("TextBox")
-travelBox.Position = UDim2.fromOffset(10, 110)
-travelBox.Size = UDim2.fromOffset(340, 26)
+travelBox.Position = UDim2.fromOffset(8, 112)
+travelBox.Size = UDim2.fromOffset(560, 24)
 travelBox.BackgroundColor3 = C.surf
 travelBox.BorderSizePixel = 0
 travelBox.Font = Enum.Font.Code
 travelBox.TextSize = 10
 travelBox.TextColor3 = C.text
 travelBox.PlaceholderText = "custom location"
-travelBox.Text = ""
+travelBox.ClearTextOnFocus = false
 travelBox.Parent = goTab
 Instance.new("UICorner", travelBox).CornerRadius = UDim.new(0, 5)
 
-btn("Go", goTab, 358, 110, 50, 26, C.accent).MouseButton1Click:Connect(function()
+btn("Go", goTab, 574, 112, 64, 24, C.accent).MouseButton1Click:Connect(function()
 	local name = travelBox.Text
 	if name == "" then return end
 	local ok, a = pcall(function()
@@ -954,10 +956,133 @@ btn("Go", goTab, 358, 110, 50, 26, C.accent).MouseButton1Click:Connect(function(
 	goInfo.Text = name .. " -> " .. tostring(a)
 end)
 
-local copyLogBtn = btn("Copy LOG", head, 336, 3, 70, 24, C.accent)
-local copyTaskBtn = btn("Copy TASKS", head, 410, 3, 86, 24, Color3.fromRGB(65, 85, 145))
-local killBtn = btn("X", head, 600, 3, 30, 24, Color3.fromRGB(125, 38, 38))
+-- ================= CAR tab logic =================
 
+local function carSet(s)
+	carOut.Text = s
+	carStatus.Text = #s .. " chars"
+end
+
+local function scanCars()
+	local d = data(true)
+	local lines, seen, count = {}, {}, 0
+
+	local function walk(t, path, depth)
+		if type(t) ~= "table" or depth > 4 or count > 400 then return end
+		if seen[t] then return end
+		seen[t] = true
+
+		local id = field(t, "Id", nil) or field(t, "UUID", nil) or field(t, "uuid", nil)
+		local price = field(t, "Price", nil) or field(t, "CurrentBid", nil)
+			or field(t, "Cost", nil) or field(t, "Bid", nil)
+		local veh = field(t, "Vehicle", nil) or field(t, "VehicleId", nil)
+			or field(t, "Model", nil)
+		local cond = field(t, "Condition", nil) or field(t, "Damage", nil)
+			or field(t, "Health", nil)
+
+		if id and (price ~= nil or veh ~= nil) then
+			count = count + 1
+			lines[#lines + 1] = path .. " | id=" .. tostring(id)
+				.. " veh=" .. tostring(catOf(veh))
+				.. " price=" .. tostring(price)
+				.. " cond=" .. tostring(cond)
+		end
+
+		for k, v in pairs(t) do
+			if type(v) == "table" then
+				if type(k) == "string" then
+					local low = k:lower()
+					if low:find("auction") or low:find("car") or low:find("vehicle")
+						or low:find("offer") or low:find("deal") or low:find("listing")
+						or low:find("market") or low:find("garage") or low:find("job") then
+						walk(v, path .. "." .. k, depth + 1)
+					end
+				elseif depth <= 2 then
+					walk(v, path .. "[" .. tostring(k) .. "]", depth + 1)
+				end
+			end
+		end
+	end
+
+	if type(d) == "table" then
+		for k, v in pairs(d) do
+			lines[#lines + 1] = "KEY " .. tostring(k) .. " [" .. type(v) .. "]"
+		end
+		walk(d, "ClientData", 0)
+	end
+	carSet(#lines > 0 and table.concat(lines, "\n") or "no listings found")
+end
+
+local function remoteDump()
+	local lines, seen = {}, {}
+	for _, c in ipairs(RS:GetDescendants()) do
+		local ok, cls = pcall(function() return c.ClassName end)
+		if ok and (cls == "RemoteEvent" or cls == "RemoteFunction"
+			or cls == "BindableEvent" or cls == "BindableFunction") then
+			local full = c:GetFullName()
+			if not seen[full] then
+				seen[full] = true
+				lines[#lines + 1] = full .. " [" .. cls .. "]"
+			end
+		end
+	end
+	table.sort(lines)
+	carSet(#lines > 0 and table.concat(lines, "\n") or "no remotes found")
+end
+
+local function callRemote()
+	local raw = carInput.Text
+	if raw == "" then return end
+	local parts = {}
+	for p in raw:gmatch("[^|]+") do
+		p = p:gsub("^%s+", ""):gsub("%s+$", "")
+		if p ~= "" then parts[#parts + 1] = p end
+	end
+	local name = table.remove(parts, 1)
+	local r = findRemote(name)
+	if not r then
+		carStatus.Text = "no remote: " .. tostring(name)
+		return
+	end
+
+	local args = {}
+	for _, p in ipairs(parts) do
+		if p == "true" then
+			args[#args + 1] = true
+		elseif p == "false" then
+			args[#args + 1] = false
+		else
+			local n = tonumber(p)
+			args[#args + 1] = n or p
+		end
+	end
+
+	local ok, a, b = pcall(function()
+		local ok2, isFn = pcall(function() return r:IsA("RemoteFunction") end)
+		if ok2 and isFn then return r:InvokeServer(unpackFn(args)) end
+		r:FireServer(unpackFn(args))
+	end)
+
+	carStatus.Text = ok
+		and ("OK " .. tostring(a) .. " " .. tostring(b))
+		or ("ERR " .. tostring(a))
+end
+
+btn("SCAN", carTab, 8, 398, 84, 24, C.accent).MouseButton1Click:Connect(scanCars)
+btn("REMOTES", carTab, 98, 398, 90, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(remoteDump)
+btn("CALL", carTab, 194, 398, 84, 24, Color3.fromRGB(70, 140, 90)).MouseButton1Click:Connect(callRemote)
+btn("CLEAR", carTab, 284, 398, 70, 24, C.surf).MouseButton1Click:Connect(function()
+	carSet("")
+	carInput.Text = ""
+end)
+btn("COPY", carTab, 360, 398, 70, 24, C.accent).MouseButton1Click:Connect(function()
+	local ok = false
+	if type(setclipboard) == "function" then ok = pcall(setclipboard, carOut.Text) end
+	if not ok and type(toclipboard) == "function" then ok = pcall(toclipboard, carOut.Text) end
+	carStatus.Text = ok and "copied" or "copy failed"
+end)
+
+-- header copy buttons
 local function clip(text)
 	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
 	if type(toclipboard) == "function" and pcall(toclipboard, text) then return true end
@@ -966,18 +1091,18 @@ end
 
 local function copy(text, b, label)
 	local ok = clip(text)
-	b.Text = ok and "Copied" or "Select"
-	status.Text = ok and "copied" or "select text in box"
+	b.Text = ok and "Copied" or "Failed"
 	pcall(function()
 		if not ok then
-			logBox.ReadOnly = false
-			logBox:CaptureFocus()
-			logBox.SelectionStart = 1
-			logBox.SelectionEnd = #text + 1
+			b.Text = label
 		end
 	end)
 	task.delay(1.2, function() if b.Parent then b.Text = label end end)
 end
+
+local copyLogBtn = btn("Copy LOG", head, 336, 3, 70, 24, C.accent)
+local copyTaskBtn = btn("Copy TASKS", head, 410, 3, 86, 24, Color3.fromRGB(65, 85, 145))
+local copyBayBtn = btn("Copy BAY", head, 500, 3, 74, 24, Color3.fromRGB(65, 85, 145))
 
 copyLogBtn.MouseButton1Click:Connect(function()
 	copy(table.concat(logs, "\n"), copyLogBtn, "Copy LOG")
@@ -985,7 +1110,11 @@ end)
 copyTaskBtn.MouseButton1Click:Connect(function()
 	copy(table.concat(taskLines, "\n"), copyTaskBtn, "Copy TASKS")
 end)
-killBtn.MouseButton1Click:Connect(function()
+copyBayBtn.MouseButton1Click:Connect(function()
+	copy(bayBox.Text, copyBayBtn, "Copy BAY")
+end)
+
+btn("X", head, 720, 3, 30, 24, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(function()
 	S.auto = false
 	pcall(function() gui.Parent = nil end)
 	gui:Destroy()
@@ -1016,48 +1145,56 @@ UIS.InputEnded:Connect(function(input)
 	end
 end)
 
-local function refreshLog()
-	local text = #logs > 0 and table.concat(logs, "\n") or "(empty)"
-	if logBox.Text ~= text then logBox.Text = text end
+local function refreshJobUI()
+	local lt = #logs > 0 and table.concat(logs, "\n") or "(empty)"
+	if logBox.Text ~= lt then logBox.Text = lt end
+	local tt = #taskLines > 0 and table.concat(taskLines, "\n") or "(empty)"
+	if taskBox.Text ~= tt then taskBox.Text = tt end
 end
 
-log("r4 ready · captured remote flow")
-log("scan __DEBRIS · wait clean · multi-pass install")
+log("r5 ready · auto OFF")
+log("JOB tab: log / tasks / bay")
+log("CAR tab: SCAN / REMOTES / CALL")
 
 task.spawn(function()
 	while not gui.Parent do task.wait() end
 
-	while gui.Parent and S.auto do
-		pcall(refreshLog)
+	while gui.Parent do
+		pcall(refreshJobUI)
 
-		local job = activeJob()
-		if job then
-			local car = findCar(job)
-			local lines = {}
-			if car then
-				for _, e in ipairs(installedParts(car)) do
-					lines[#lines + 1] = e.cat
+		if S.auto then
+			local job = activeJob()
+			if job then
+				local car = findCar(job)
+				local lines = {}
+				if car then
+					for _, e in ipairs(installedParts(car)) do
+						lines[#lines + 1] = e.cat
+							.. " dmg=" .. tostring(damage(e.inst))
+							.. " rust=" .. tostring(rust(e.inst))
+					end
+				else
+					lines[1] = "no car"
+				end
+				for _, e in ipairs(looseList()) do
+					lines[#lines + 1] = "loose " .. e.cat
 						.. " dmg=" .. tostring(damage(e.inst))
 						.. " rust=" .. tostring(rust(e.inst))
 				end
+				bayBox.Text = table.concat(lines, "\n")
 			else
-				lines[1] = "no car"
+				bayBox.Text = "no active job"
 			end
-			for _, e in ipairs(looseList()) do
-				lines[#lines + 1] = "loose " .. e.cat
-					.. " dmg=" .. tostring(damage(e.inst))
-					.. " rust=" .. tostring(rust(e.inst))
-			end
-			bayInfo.Text = table.concat(lines, "\n")
+
+			local ok, err = pcall(tick)
+			if not ok then log("tick error: " .. tostring(err)) end
+			status.Text = "AUTO - " .. S.action
+			status.TextColor3 = S.busy and C.accent or C.ok
 		else
-			bayInfo.Text = "no active job"
+			status.Text = "MANUAL - off"
+			status.TextColor3 = C.muted
 		end
 
-		local ok, err = pcall(tick)
-		if not ok then log("tick error: " .. tostring(err)) end
-
-		status.Text = (S.auto and "AUTO - " or "MANUAL - ") .. S.action
-		status.TextColor3 = S.busy and C.accent or C.ok
 		task.wait(0.4)
 	end
 end)
