@@ -1,4 +1,4 @@
--- SERVER TALK standalone · normal mode
+-- SERVER TALK standalone · normal mode + auto clear input
 print("[ServerTalk] standalone loading")
 
 local Players = game:GetService("Players")
@@ -52,7 +52,7 @@ local C = {
 }
 
 local lines = {}
-local refresh
+local refresh = function() end
 
 local function talk(msg)
 	lines[#lines + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
@@ -553,9 +553,9 @@ content.Parent = win
 Instance.new("UICorner", content).CornerRadius = UDim.new(0, 7)
 
 local hint = Instance.new("TextLabel")
-hint.Text = "Tokens: !job  !offer  !vehicle  !car  !inv   |   @Part = loose/world instance   #Car = player car   |   nil = nil"
+hint.Text = "AUTO CLEAR ON · Tokens: !job  !offer  !vehicle  !car  !inv   |   @Part = loose/world instance   #Car = player car   |   nil = nil"
 hint.Position = UDim2.fromOffset(8, 8)
-hint.Size = UDim2.fromOffset(636, 40)
+hint.Size = UDim2.fromOffset(728, 40)
 hint.BackgroundTransparency = 1
 hint.Font = Enum.Font.Code
 hint.TextSize = 9
@@ -564,26 +564,36 @@ hint.TextXAlignment = Enum.TextXAlignment.Left
 hint.TextColor3 = C.muted
 hint.Parent = content
 
-local out = textBox(content, 8, 52, 636, 330, "server answers")
+local out = textBox(content, 8, 52, 728, 330, "server answers")
 
 local input = inputBox(
 	content,
 	8,
 	390,
-	636,
+	728,
 	26,
 	"RemoteName | arg1 | arg2     OR     Module.Func | arg1"
 )
 
-local function refresh()
+input.Text = ""
+
+refresh = function()
 	local text = #lines > 0 and table.concat(lines, "\n") or "(empty)"
 	if out.Text ~= text then out.Text = text end
 end
-refresh = refresh
+
+local function clearInput()
+	input.Text = ""
+end
 
 local function invoke()
 	local target, args = parseArgs(input.Text)
-	if not target then return end
+	clearInput()
+
+	if not target then
+		status.Text = "call cancelled"
+		return
+	end
 
 	local r = findRemote(target)
 	if not r then
@@ -621,7 +631,12 @@ end
 
 local function fire()
 	local target, args = parseArgs(input.Text)
-	if not target then return end
+	clearInput()
+
+	if not target then
+		status.Text = "call cancelled"
+		return
+	end
 
 	local r = findRemote(target)
 	if not r then
@@ -655,7 +670,12 @@ end
 
 local function moduleCall()
 	local target, args = parseArgs(input.Text)
-	if not target then return end
+	clearInput()
+
+	if not target then
+		status.Text = "call cancelled"
+		return
+	end
 
 	local parts = {}
 	for p in target:gmatch("[^%.]+") do
@@ -706,6 +726,8 @@ local function moduleCall()
 end
 
 local function dataDump()
+	clearInput()
+
 	local d = data(true)
 	local found, seen = {}, {}
 
@@ -742,6 +764,8 @@ local function dataDump()
 end
 
 local function remoteDump()
+	clearInput()
+
 	local found, seen = {}, {}
 
 	for _, c in ipairs(RS:GetDescendants()) do
@@ -770,23 +794,29 @@ local function remoteDump()
 	status.Text = #found .. " remotes"
 end
 
-btn("INVOKE", content, 8, 456, 80, 24, C.accent).MouseButton1Click:Connect(invoke)
-btn("FIRE", content, 94, 456, 70, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(fire)
-btn("MODULE", content, 170, 456, 80, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(moduleCall)
-btn("DATA", content, 256, 456, 70, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
-btn("DUMP", content, 332, 456, 70, 24, C.surf).MouseButton1Click:Connect(remoteDump)
+btn("INVOKE", content, 8, 456, 78, 24, C.accent).MouseButton1Click:Connect(invoke)
+btn("FIRE", content, 92, 456, 64, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(fire)
+btn("MODULE", content, 162, 456, 76, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(moduleCall)
+btn("DATA", content, 244, 456, 64, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
+btn("DUMP", content, 314, 456, 64, 24, C.surf).MouseButton1Click:Connect(remoteDump)
 
-btn("CLEAR", content, 408, 456, 70, 24, C.surf).MouseButton1Click:Connect(function()
+btn("CLEAR", content, 384, 456, 64, 24, C.surf).MouseButton1Click:Connect(function()
 	lines = {}
 	out.Text = "(empty)"
-	input.Text = ""
+	clearInput()
 	status.Text = "idle"
 end)
 
-local copyBtn = btn("COPY", content, 484, 456, 70, 24, C.accent)
-copyBtn.MouseButton1Click:Connect(function()
-	local ok = copy(out.Text, copyBtn, "COPY")
-	status.Text = ok and "copied" or "copy failed"
+local copyViewBtn = btn("COPY", content, 454, 456, 70, 24, C.accent)
+copyViewBtn.MouseButton1Click:Connect(function()
+	local ok = copy(out.Text, copyViewBtn, "COPY")
+	status.Text = ok and "copied view" or "copy failed"
+end)
+
+local copyAllBtn = btn("COPY ALL", content, 530, 456, 80, 24, Color3.fromRGB(65, 85, 145))
+copyAllBtn.MouseButton1Click:Connect(function()
+	local ok = copy(table.concat(lines, "\n"), copyAllBtn, "COPY ALL")
+	status.Text = ok and "copied all" or "copy failed"
 end)
 
 btn("X", head, 720, 3, 30, 24, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(function()
@@ -833,6 +863,7 @@ UIS.InputEnded:Connect(function(inputObj)
 end)
 
 talk("SERVER TALK ready · normal mode")
+talk("AUTO CLEAR input: ON")
 talk("Buttons: INVOKE / FIRE / MODULE / DATA / DUMP")
 talk("Example: PreviewJobParts | !job")
 talk("Example: AcceptCustomerJob | !offer")
