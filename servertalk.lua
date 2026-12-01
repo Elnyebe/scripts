@@ -1,5 +1,5 @@
--- SERVER TALK compact sidebar tabs · clean tab wiring
-print("[ServerTalk] clean sidebar loading")
+-- SERVER TALK compact sidebar tabs · loose-only tokens + copy fallback
+print("[ServerTalk] loose-only loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -9,7 +9,6 @@ local UIS = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- kill old GUI before anything else can fail
 local oldGui = playerGui:FindFirstChild("ServerTalkGui")
 if oldGui then
 	oldGui:Destroy()
@@ -255,6 +254,12 @@ local function instLabel(v)
 	return tostring(v)
 end
 
+local function looseRoot()
+	local debris = WS:FindFirstChild("__DEBRIS")
+	if not debris then return nil end
+	return debris:FindFirstChild("LooseParts")
+end
+
 local function resolveIn(root, cat, skip, want)
 	if not root or not cat then return nil end
 
@@ -367,20 +372,6 @@ local function activeJob()
 	return nil
 end
 
-local function firstOffer()
-	local d = data()
-	if not d then return nil end
-
-	local cj = field(d, "CustomerJobs", nil)
-	for _, o in ipairs(array(field(cj, "Offers", nil), 16)) do
-		if type(o) == "table" and field(o, "Id", nil) then
-			return o
-		end
-	end
-
-	return nil
-end
-
 local function vehicleId(job)
 	return catOf(field(job, "Vehicle", nil))
 end
@@ -441,8 +432,7 @@ local function resolveToken(p)
 
 	if c == "@" then
 		local body, idx = parseIndexedToken(p:sub(2))
-		local debris = WS:FindFirstChild("__DEBRIS")
-		local loose = debris and debris:FindFirstChild("LooseParts")
+		local loose = looseRoot()
 
 		if loose then
 			if idx then
@@ -459,12 +449,7 @@ local function resolveToken(p)
 			end
 		end
 
-		if debris then
-			local hit = debris:FindFirstChild(body, true)
-			if hit then return hit end
-		end
-
-		return WS:FindFirstChild(body, true)
+		return nil
 
 	elseif c == "#" then
 		local name = p:sub(2)
@@ -510,13 +495,7 @@ local function resolveToken(p)
 		elseif key:sub(1, 6) == "loose:" then
 			local body, idx = parseIndexedToken(key:sub(7))
 			local cat = canon(body)
-			local debris = WS:FindFirstChild("__DEBRIS")
-
-			local hit = resolveIn(debris, cat, nil, idx)
-			if hit then return hit end
-
-			local cars = WS:FindFirstChild("__PLAYERCARS")
-			return resolveIn(WS, cat, cars, idx)
+			return resolveIn(looseRoot(), cat, nil, idx)
 
 		elseif key == "job" then
 			for _, j in ipairs(jobs) do
@@ -524,7 +503,8 @@ local function resolveToken(p)
 			end
 
 		elseif key == "offer" then
-			for _, o in ipairs(array(field(cj, "Offers", nil), 16)) do
+			local cjj = field(cj, "Offers", nil)
+			for _, o in ipairs(array(cjj, 16)) do
 				return tostring(field(o, "Id", ""))
 			end
 
@@ -746,29 +726,6 @@ local function codeBox(parent, x, y, w, h, ph)
 	return b
 end
 
-local function clip(text)
-	if type(setclipboard) == "function" and pcall(setclipboard, text) then
-		return true
-	end
-	if type(toclipboard) == "function" and pcall(toclipboard, text) then
-		return true
-	end
-	return false
-end
-
-local function copy(text, b, label)
-	local ok = clip(text)
-
-	if b and b.Parent then
-		b.Text = ok and "Copied" or "Failed"
-		task.delay(1, function()
-			if b.Parent then b.Text = label end
-		end)
-	end
-
-	return ok
-end
-
 local W, H = 480, 350
 
 local win = Instance.new("Frame")
@@ -824,6 +781,57 @@ status.TextTruncate = Enum.TextTruncate.AtEnd
 status.TextColor3 = C.muted
 status.Parent = head
 
+local function clip(text)
+	if type(setclipboard) == "function" and pcall(setclipboard, text) then
+		return true
+	end
+	if type(toclipboard) == "function" and pcall(toclipboard, text) then
+		return true
+	end
+	return false
+end
+
+local function selectAll(box)
+	if not box then return false end
+
+	local ok = pcall(function()
+		box:CaptureFocus()
+		box.SelectionStart = 1
+		box.SelectionLength = #box.Text
+	end)
+
+	return ok
+end
+
+local function copy(text, b, label, source)
+	local ok = clip(text)
+
+	if ok then
+		if b and b.Parent then
+			b.Text = "Copied"
+			task.delay(1, function()
+				if b.Parent then b.Text = label end
+			end)
+		end
+		status.Text = "copied"
+		return true
+	end
+
+	if source then
+		pcall(selectAll, source)
+	end
+
+	if b and b.Parent then
+		b.Text = "Select"
+		task.delay(1, function()
+			if b.Parent then b.Text = label end
+		end)
+	end
+
+	status.Text = "clipboard blocked - text selected"
+	return false
+end
+
 local sidebar = Instance.new("Frame")
 sidebar.Position = UDim2.fromOffset(6, 32)
 sidebar.Size = UDim2.fromOffset(64, H - 38)
@@ -843,7 +851,6 @@ Instance.new("UICorner", content).CornerRadius = UDim.new(0, 5)
 local tabs, tabBtns = {}, {}
 local tabNames = { "SERVER", "SCRIPT", "DATA" }
 
--- create pages first
 for i, name in ipairs(tabNames) do
 	local p = Instance.new("Frame")
 	p.Size = UDim2.fromScale(1, 1)
@@ -865,7 +872,6 @@ local function showTab(name)
 	end
 end
 
--- create tab buttons after showTab exists
 for i, name in ipairs(tabNames) do
 	local tabName = name
 	local b = btn(name, sidebar, 4, 6 + (i - 1) * 26, 56, 20, i == 1 and C.accent or C.surf)
@@ -876,12 +882,10 @@ for i, name in ipairs(tabNames) do
 	end)
 end
 
--- SERVER page
 local serverOut = textBox(tabs.SERVER, 4, 4, 392, 140, "server answers")
 local input = inputBox(tabs.SERVER, 4, 148, 392, 20, "Remote | arg1 | arg2")
 input.Text = ""
 
--- SCRIPT page
 local delayBox = inputBox(tabs.SCRIPT, 4, 4, 44, 20, "delay")
 delayBox.Text = "0"
 
@@ -899,11 +903,10 @@ delayHint.Parent = tabs.SCRIPT
 local scriptBox = codeBox(tabs.SCRIPT, 4, 28, 392, 160, "FIRE | RepairPart | !loose:Block | Wear | nil")
 local scriptOut = textBox(tabs.SCRIPT, 4, 216, 392, 88, "script log")
 
--- DATA page
 local dataOut = textBox(tabs.DATA, 4, 30, 392, 88, "data log")
 
 local info = Instance.new("TextLabel")
-info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil"
+info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil\n\n!loose/@ only search LooseParts now"
 info.Position = UDim2.fromOffset(4, 122)
 info.Size = UDim2.fromOffset(392, 176)
 info.BackgroundTransparency = 1
@@ -1157,83 +1160,26 @@ local function loadRepairExample()
 		"FIRE | RepairPart | !loose:Radiator | Wear | nil",
 		"FIRE | RepairPart | !loose:ValveCover | Wear | nil",
 		"FIRE | RepairPart | !loose:IntakeManifold | Wear | nil",
+		"FIRE | RepairPart | !loose:ExhaustManifold | Wear | nil",
 		"FIRE | RepairPart | !loose:Intercooler | Wear | nil",
 		"FIRE | RepairPart | !loose:Wiring | Wear | nil",
 		"FIRE | RepairPart | !loose:ECU | Wear | nil",
-		"WAIT | 0.2",
 		"-- RUST PASS",
 		"FIRE | RepairPart | !loose:Block | Rust | nil",
 		"FIRE | RepairPart | !loose:Transmission | Rust | nil",
 		"FIRE | RepairPart | !loose:Radiator | Rust | nil",
 		"FIRE | RepairPart | !loose:ValveCover | Rust | nil",
 		"FIRE | RepairPart | !loose:IntakeManifold | Rust | nil",
+		"FIRE | RepairPart | !loose:ExhaustManifold | Rust | nil",
 		"FIRE | RepairPart | !loose:Intercooler | Rust | nil",
 		"FIRE | RepairPart | !loose:Wiring | Rust | nil",
 		"FIRE | RepairPart | !loose:ECU | Rust | nil",
-		"WAIT | 0.2",
-		"-- BATTERY ONLY IF Damage < 100",
-		"FIRE | RepairPart | !loose:Battery | Charge | nil",
 	}, "\n")
 
 	talk("[EXAMPLE] repair script loaded")
 	status.Text = "repair example loaded"
 end
 
--- SERVER buttons
-local copyViewBtn = btn("COPY", tabs.SERVER, 4, 172, 44, 20, C.accent)
-copyViewBtn.MouseButton1Click:Connect(function()
-	local ok = copy(serverOut.Text, copyViewBtn, "COPY")
-	status.Text = ok and "copied view" or "copy failed"
-end)
-
-local copyAllBtn = btn("ALL", tabs.SERVER, 52, 172, 40, 20, Color3.fromRGB(65, 85, 145))
-copyAllBtn.MouseButton1Click:Connect(function()
-	local ok = copy(table.concat(lines, "\n"), copyAllBtn, "ALL")
-	status.Text = ok and "copied all" or "copy failed"
-end)
-
-btn("CLEAR", tabs.SERVER, 96, 172, 48, 20, C.surf).MouseButton1Click:Connect(function()
-	lines = {}
-	refresh()
-	clearInput()
-	status.Text = "idle"
-end)
-
-btn("ASK", tabs.SERVER, 148, 172, 40, 20, C.accent).MouseButton1Click:Connect(function()
-	local raw = input.Text
-	clearInput()
-	task.spawn(function() performCall("ASK", raw) end)
-end)
-
-btn("FIRE", tabs.SERVER, 192, 172, 40, 20, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(function()
-	local raw = input.Text
-	clearInput()
-	task.spawn(function() performCall("FIRE", raw) end)
-end)
-
-btn("MOD", tabs.SERVER, 236, 172, 40, 20, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(function()
-	local raw = input.Text
-	clearInput()
-	task.spawn(function() performCall("MOD", raw) end)
-end)
-
--- SCRIPT buttons
-btn("RUN", tabs.SCRIPT, 4, 192, 44, 20, Color3.fromRGB(45, 120, 70)).MouseButton1Click:Connect(runScript)
-btn("STOP", tabs.SCRIPT, 52, 192, 40, 20, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(stopScript)
-btn("EXAMPLE", tabs.SCRIPT, 96, 192, 56, 20, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(loadRepairExample)
-
-local copyScriptBtn = btn("COPY", tabs.SCRIPT, 156, 192, 44, 20, Color3.fromRGB(65, 85, 145))
-copyScriptBtn.MouseButton1Click:Connect(function()
-	local ok = copy(scriptBox.Text, copyScriptBtn, "COPY")
-	status.Text = ok and "copied script" or "copy failed"
-end)
-
-btn("CLEAR", tabs.SCRIPT, 204, 192, 48, 20, C.surf).MouseButton1Click:Connect(function()
-	scriptBox.Text = ""
-	status.Text = "script cleared"
-end)
-
--- DATA functions
 local function dataDump()
 	local d = data(true)
 	local found, seen = {}, {}
@@ -1341,6 +1287,46 @@ local function partsDump()
 	status.Text = n .. " car parts"
 end
 
+local function looseDump()
+	local loose = looseRoot()
+
+	if not loose then
+		talk("[LOOSE] no LooseParts root")
+		return
+	end
+
+	local n = 0
+
+	for _, d in ipairs(loose:GetDescendants()) do
+		local okM, isM = pcall(function() return d:IsA("Model") end)
+		local okB, isB = pcall(function() return d:IsA("BasePart") end)
+
+		if (okM and isM) or (okB and isB) then
+			n = n + 1
+			local okFull, full = pcall(function() return d:GetFullName() end)
+
+			talk(
+				"[LOOSE] "
+				.. tostring(okFull and full or d.Name)
+				.. " | name="
+				.. tostring(d.Name)
+				.. " | cat="
+				.. tostring(catOfInst(d))
+				.. " | dmg="
+				.. tostring(attrOf(d, "Damage"))
+				.. " | wear="
+				.. tostring(attrOf(d, "Wear"))
+				.. " | rust="
+				.. tostring(attrOf(d, "Rust"))
+				.. " | charge="
+				.. tostring(attrOf(d, "Charge"))
+			)
+		end
+	end
+
+	status.Text = n .. " loose parts"
+end
+
 local function remoteDump()
 	local found, seen = {}, {}
 
@@ -1370,18 +1356,67 @@ local function remoteDump()
 	status.Text = #found .. " remotes"
 end
 
+local copyViewBtn = btn("COPY", tabs.SERVER, 4, 172, 44, 20, C.accent)
+copyViewBtn.MouseButton1Click:Connect(function()
+	copy(serverOut.Text, copyViewBtn, "COPY", serverOut)
+end)
+
+local copyAllBtn = btn("ALL", tabs.SERVER, 52, 172, 40, 20, Color3.fromRGB(65, 85, 145))
+copyAllBtn.MouseButton1Click:Connect(function()
+	copy(table.concat(lines, "\n"), copyAllBtn, "ALL", serverOut)
+end)
+
+btn("CLEAR", tabs.SERVER, 96, 172, 48, 20, C.surf).MouseButton1Click:Connect(function()
+	lines = {}
+	refresh()
+	clearInput()
+	status.Text = "idle"
+end)
+
+btn("ASK", tabs.SERVER, 148, 172, 40, 20, C.accent).MouseButton1Click:Connect(function()
+	local raw = input.Text
+	clearInput()
+	task.spawn(function() performCall("ASK", raw) end)
+end)
+
+btn("FIRE", tabs.SERVER, 192, 172, 40, 20, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(function()
+	local raw = input.Text
+	clearInput()
+	task.spawn(function() performCall("FIRE", raw) end)
+end)
+
+btn("MOD", tabs.SERVER, 236, 172, 40, 20, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(function()
+	local raw = input.Text
+	clearInput()
+	task.spawn(function() performCall("MOD", raw) end)
+end)
+
+btn("RUN", tabs.SCRIPT, 4, 192, 44, 20, Color3.fromRGB(45, 120, 70)).MouseButton1Click:Connect(runScript)
+btn("STOP", tabs.SCRIPT, 52, 192, 40, 20, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(stopScript)
+btn("EXAMPLE", tabs.SCRIPT, 96, 192, 56, 20, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(loadRepairExample)
+
+local copyScriptBtn = btn("COPY", tabs.SCRIPT, 156, 192, 44, 20, Color3.fromRGB(65, 85, 145))
+copyScriptBtn.MouseButton1Click:Connect(function()
+	copy(scriptBox.Text, copyScriptBtn, "COPY", scriptBox)
+end)
+
+btn("CLEAR", tabs.SCRIPT, 204, 192, 48, 20, C.surf).MouseButton1Click:Connect(function()
+	scriptBox.Text = ""
+	status.Text = "script cleared"
+end)
+
 btn("DATA", tabs.DATA, 4, 4, 44, 20, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
 btn("TASK", tabs.DATA, 52, 4, 44, 20, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(taskDump)
 btn("PARTS", tabs.DATA, 100, 4, 44, 20, Color3.fromRGB(170, 90, 90)).MouseButton1Click:Connect(partsDump)
 btn("DUMP", tabs.DATA, 148, 4, 44, 20, C.surf).MouseButton1Click:Connect(remoteDump)
+btn("LOOSE", tabs.DATA, 196, 4, 44, 20, Color3.fromRGB(90, 150, 150)).MouseButton1Click:Connect(looseDump)
 
-local copyDataBtn = btn("COPY", tabs.DATA, 196, 4, 44, 20, C.accent)
+local copyDataBtn = btn("COPY", tabs.DATA, 244, 4, 44, 20, C.accent)
 copyDataBtn.MouseButton1Click:Connect(function()
-	local ok = copy(table.concat(lines, "\n"), copyDataBtn, "COPY")
-	status.Text = ok and "copied all" or "copy failed"
+	copy(table.concat(lines, "\n"), copyDataBtn, "COPY", dataOut)
 end)
 
-btn("CLEAR", tabs.DATA, 244, 4, 48, 20, C.surf).MouseButton1Click:Connect(function()
+btn("CLEAR", tabs.DATA, 292, 4, 48, 20, C.surf).MouseButton1Click:Connect(function()
 	lines = {}
 	refresh()
 	status.Text = "idle"
@@ -1433,10 +1468,10 @@ end)
 
 showTab("SERVER")
 
-talk("SERVER TALK clean ready")
-talk("Side tabs: SERVER / SCRIPT / DATA")
-talk("SCRIPT tab: EXAMPLE then RUN")
-talk("STOP aborts script")
+talk("SERVER TALK loose-only ready")
+talk("!loose/@ now only search LooseParts")
+talk("DATA tab has LOOSE button")
+talk("COPY selects text if clipboard is blocked")
 
 boot.Visible = false
 
