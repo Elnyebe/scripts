@@ -1,0 +1,849 @@
+-- SERVER TALK standalone · normal mode
+print("[ServerTalk] standalone loading")
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local WS = game:GetService("Workspace")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "ServerTalkGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 50
+
+local boot = Instance.new("TextLabel")
+boot.Position = UDim2.fromOffset(10, 10)
+boot.Size = UDim2.fromOffset(520, 48)
+boot.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+boot.Font = Enum.Font.Code
+boot.TextSize = 11
+boot.TextWrapped = true
+boot.TextXAlignment = Enum.TextXAlignment.Left
+boot.TextColor3 = Color3.fromRGB(255, 120, 120)
+boot.Text = "BOOT..."
+boot.ZIndex = 100
+boot.Parent = gui
+
+local bootOk, bootErr = pcall(function()
+
+local old = playerGui:FindFirstChild("ServerTalkGui")
+if old and old ~= gui then old:Destroy() end
+
+local unpackFn = unpack or table.unpack
+local NIL_SENTINEL = setmetatable({}, {
+	__tostring = function() return "nil" end
+})
+
+local C = {
+	bg = Color3.fromRGB(16, 16, 20),
+	head = Color3.fromRGB(28, 28, 34),
+	panel = Color3.fromRGB(24, 24, 30),
+	surf = Color3.fromRGB(42, 42, 52),
+	hover = Color3.fromRGB(58, 58, 70),
+	text = Color3.fromRGB(236, 236, 242),
+	muted = Color3.fromRGB(140, 140, 155),
+	accent = Color3.fromRGB(90, 120, 255),
+	ok = Color3.fromRGB(80, 200, 120),
+	line = Color3.fromRGB(60, 60, 74),
+}
+
+local lines = {}
+local refresh
+
+local function talk(msg)
+	lines[#lines + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
+	if #lines > 500 then table.remove(lines, 1) end
+	if refresh then pcall(refresh) end
+end
+
+local function fmtVal(v, depth, seen)
+	local t = type(v)
+
+	if t ~= "table" then
+		local okInst, isInst = pcall(function()
+			local fn = typeof
+			return fn and fn(v) == "Instance"
+		end)
+
+		if okInst and isInst then
+			local okFull, full = pcall(function()
+				return v:GetFullName()
+			end)
+
+			if okFull then
+				return "Instance(" .. tostring(full) .. ")"
+			end
+		end
+
+		return tostring(v)
+	end
+
+	depth = depth or 0
+	seen = seen or {}
+
+	if depth >= 4 then return "{...}" end
+	if seen[v] then return "<cycle>" end
+
+	seen[v] = true
+
+	local out, n = {}, 0
+	for k, val in pairs(v) do
+		n = n + 1
+		if n > 80 then
+			out[#out + 1] = "..."
+			break
+		end
+		out[#out + 1] = tostring(k) .. "=" .. fmtVal(val, depth + 1, seen)
+	end
+
+	table.sort(out)
+	return "{" .. table.concat(out, ", ") .. "}"
+end
+
+local function fmtReturns(ok, ...)
+	if not ok then
+		return "ERR " .. fmtVal(select(1, ...), 0, {})
+	end
+
+	local n = select("#", ...)
+	local out = {}
+
+	for i = 1, n do
+		out[#out + 1] = "r" .. i .. "=" .. fmtVal(select(i, ...), 0, {})
+	end
+
+	return table.concat(out, " ")
+end
+
+local function field(t, k, d)
+	if type(t) ~= "table" then return d end
+	local ok, v = pcall(function() return t[k] end)
+	if ok and v ~= nil then return v end
+	return d
+end
+
+local function catOf(v)
+	if type(v) == "string" then return v end
+
+	if type(v) == "table" then
+		return field(v, "Name", nil)
+			or field(v, "Id", nil)
+			or field(v, "Category", nil)
+	end
+
+	if v then
+		local ok, n = pcall(function() return v.Name end)
+		if ok then return tostring(n) end
+	end
+
+	return nil
+end
+
+local function array(t, max)
+	max = max or 64
+	local out = {}
+	if type(t) ~= "table" then return out end
+
+	local ok, n = pcall(function() return #t end)
+	if not ok or type(n) ~= "number" then n = 0 end
+
+	for i = 1, math.min(n, max) do
+		local o, v = pcall(function() return t[i] end)
+		if o and v then out[#out + 1] = v end
+	end
+
+	return out
+end
+
+local function safeRequire(inst)
+	if not inst then return nil end
+	local ok, m = pcall(require, inst)
+	if ok and type(m) == "table" then return m end
+	return nil
+end
+
+local PS = player:WaitForChild("PlayerScripts")
+local Modules = PS:FindFirstChild("Modules")
+local Shared = RS:FindFirstChild("Shared")
+local ClientData = safeRequire(Modules and Modules:FindFirstChild("ClientData"))
+
+local cache = { at = 0, d = nil }
+
+local function data(force)
+	local now = os.clock()
+	if not force and cache.d and now - cache.at < 0.4 then
+		return cache.d
+	end
+
+	local d = nil
+	if ClientData and type(ClientData.Get) == "function" then
+		local ok, r = pcall(function() return ClientData.Get(true) end)
+		if ok and type(r) == "table" then d = r end
+	end
+
+	cache.d, cache.at = d, now
+	return d
+end
+
+local function activeJob()
+	local d = data()
+	if not d then return nil end
+
+	local cj = field(d, "CustomerJobs", nil)
+	for _, j in ipairs(array(field(cj, "ActiveJobs", nil), 8)) do
+		if type(j) == "table" and field(j, "Id", nil) then
+			return j
+		end
+	end
+
+	return nil
+end
+
+local function firstOffer()
+	local d = data()
+	if not d then return nil end
+
+	local cj = field(d, "CustomerJobs", nil)
+	for _, o in ipairs(array(field(cj, "Offers", nil), 16)) do
+		if type(o) == "table" and field(o, "Id", nil) then
+			return o
+		end
+	end
+
+	return nil
+end
+
+local function vehicleId(job)
+	return catOf(field(job, "Vehicle", nil))
+end
+
+local function findCar(job)
+	local id = vehicleId(job)
+	local root = WS:FindFirstChild("__PLAYERCARS")
+
+	if root and id then
+		local c = root:FindFirstChild(id)
+		if c then return c end
+	end
+
+	local jid = field(job, "Id", nil)
+	if not jid then return nil end
+
+	for _, m in ipairs(game:GetService("CollectionService"):GetTagged("CustomerJobCar")) do
+		local ok, a = pcall(function() return m:GetAttribute("CustomerJobId") end)
+		if ok and a == jid then return m end
+	end
+
+	return nil
+end
+
+local function findRemote(name)
+	local rem = RS:FindFirstChild("Remotes")
+	local f = rem and rem:FindFirstChild("Functions")
+	local e = rem and rem:FindFirstChild("Events")
+
+	return (f and f:FindFirstChild(name))
+		or (e and e:FindFirstChild(name))
+		or RS:FindFirstChild(name, true)
+end
+
+local function findModule(name)
+	local list = {}
+	if Shared then list[#list + 1] = Shared:FindFirstChild(name, true) end
+	if Modules then list[#list + 1] = Modules:FindFirstChild(name, true) end
+	list[#list + 1] = RS:FindFirstChild(name, true)
+
+	for _, inst in ipairs(list) do
+		if inst then
+			local ok, m = pcall(require, inst)
+			if ok and type(m) == "table" then return m end
+		end
+	end
+
+	return nil
+end
+
+local function resolveToken(p)
+	local c = p:sub(1, 1)
+
+	if c == "@" then
+		local name = p:sub(2)
+		local debris = WS:FindFirstChild("__DEBRIS")
+		local loose = debris and debris:FindFirstChild("LooseParts")
+
+		if loose then
+			local hit = loose:FindFirstChild(name, true)
+			if hit then return hit end
+		end
+
+		if debris then
+			local hit = debris:FindFirstChild(name, true)
+			if hit then return hit end
+		end
+
+		return WS:FindFirstChild(name, true)
+
+	elseif c == "#" then
+		local name = p:sub(2)
+		local cars = WS:FindFirstChild("__PLAYERCARS")
+		if cars then return cars:FindFirstChild(name, true) end
+		return nil
+
+	elseif c == "!" then
+		local key = p:sub(2)
+		local d = data(true)
+		local cj = type(d) == "table" and field(d, "CustomerJobs", nil) or nil
+		local jobs = array(field(cj, "ActiveJobs", nil), 8)
+
+		if key == "job" then
+			for _, j in ipairs(jobs) do
+				return tostring(field(j, "Id", ""))
+			end
+
+		elseif key == "offer" then
+			for _, o in ipairs(array(field(cj, "Offers", nil), 16)) do
+				return tostring(field(o, "Id", ""))
+			end
+
+		elseif key == "vehicle" then
+			for _, j in ipairs(jobs) do
+				return vehicleId(j)
+			end
+
+		elseif key == "car" then
+			for _, j in ipairs(jobs) do
+				local car = findCar(j)
+				if car then return car end
+			end
+
+		elseif key == "inv" or key == "item" then
+			for _, item in ipairs(array(field(d, "Inventory", nil), 250)) do
+				local md = field(item, "Metadata", nil)
+				return tostring(field(item, "UUID", field(md, "UUID", "")))
+			end
+		end
+
+		return nil
+	end
+
+	return nil
+end
+
+local function parseArgs(raw)
+	local parts = {}
+	for p in raw:gmatch("[^|]+") do
+		p = p:gsub("^%s+", ""):gsub("%s+$", "")
+		if p ~= "" then parts[#parts + 1] = p end
+	end
+
+	local target = table.remove(parts, 1)
+	local args = { n = 0 }
+
+	for _, p in ipairs(parts) do
+		local c = p:sub(1, 1)
+
+		if c == "@" or c == "#" or c == "!" then
+			local v = resolveToken(p)
+			if v == nil or v == "" then
+				talk("[ARG] unresolved " .. p .. " - call cancelled")
+				return nil, nil
+			end
+			talk("[ARG] " .. p .. " -> " .. tostring(v))
+			args.n = args.n + 1
+			args[args.n] = v
+
+		elseif p == "true" then
+			args.n = args.n + 1
+			args[args.n] = true
+
+		elseif p == "false" then
+			args.n = args.n + 1
+			args[args.n] = false
+
+		elseif p == "nil" then
+			args.n = args.n + 1
+			args[args.n] = NIL_SENTINEL
+
+		else
+			local n = tonumber(p)
+			args.n = args.n + 1
+			args[args.n] = n or p
+		end
+	end
+
+	return target, args
+end
+
+local function unpackArgs(args)
+	local n = type(args) == "table" and (args.n or #args) or 0
+	local out = {}
+
+	for i = 1, n do
+		local v = args[i]
+		if v == NIL_SENTINEL then
+			out[i] = nil
+		else
+			out[i] = v
+		end
+	end
+
+	return unpackFn(out, 1, n)
+end
+
+local function argCount(args)
+	if type(args) ~= "table" then return 0 end
+	return args.n or #args
+end
+
+local function btn(text, parent, x, y, w, h, color)
+	local b = Instance.new("TextButton")
+	b.Text = text
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h or 24)
+	b.BackgroundColor3 = color or C.surf
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = false
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 9
+	b.TextColor3 = C.text
+	b.Parent = parent
+
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+
+	b.MouseEnter:Connect(function()
+		b.BackgroundColor3 = C.hover
+	end)
+
+	b.MouseLeave:Connect(function()
+		b.BackgroundColor3 = color or C.surf
+	end)
+
+	return b
+end
+
+local function textBox(parent, x, y, w, h, ph)
+	local b = Instance.new("TextBox")
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h)
+	b.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.Code
+	b.TextSize = 9
+	b.TextXAlignment = Enum.TextXAlignment.Left
+	b.TextYAlignment = Enum.TextYAlignment.Top
+	b.TextWrapped = true
+	b.TextColor3 = C.text
+	b.Text = ""
+	b.ClearTextOnFocus = false
+	b.PlaceholderText = ph or ""
+	b.Parent = parent
+
+	pcall(function() b.MultiLine = true end)
+	pcall(function() b.ReadOnly = true end)
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+
+	return b
+end
+
+local function inputBox(parent, x, y, w, h, ph)
+	local b = Instance.new("TextBox")
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h)
+	b.BackgroundColor3 = C.surf
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.Code
+	b.TextSize = 10
+	b.TextColor3 = C.text
+	b.PlaceholderText = ph or ""
+	b.ClearTextOnFocus = false
+	b.Parent = parent
+
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+	return b
+end
+
+local function clip(text)
+	if type(setclipboard) == "function" and pcall(setclipboard, text) then
+		return true
+	end
+	if type(toclipboard) == "function" and pcall(toclipboard, text) then
+		return true
+	end
+	return false
+end
+
+local function copy(text, b, label)
+	local ok = clip(text)
+
+	if b and b.Parent then
+		b.Text = ok and "Copied" or "Failed"
+		task.delay(1.2, function()
+			if b.Parent then b.Text = label end
+		end)
+	end
+
+	return ok
+end
+
+local W, H = 760, 520
+
+local win = Instance.new("Frame")
+win.Position = UDim2.new(0, 20, 0, 40)
+win.Size = UDim2.fromOffset(W, H)
+win.BackgroundColor3 = C.bg
+win.BorderSizePixel = 0
+win.Active = true
+win.Parent = gui
+
+Instance.new("UICorner", win).CornerRadius = UDim.new(0, 10)
+
+local grad = Instance.new("UIGradient", win)
+grad.Color = ColorSequence.new(
+	Color3.fromRGB(22, 22, 30),
+	Color3.fromRGB(12, 12, 16)
+)
+grad.Rotation = 90
+
+local stroke = Instance.new("UIStroke", win)
+stroke.Color = C.line
+stroke.Thickness = 1
+stroke.Transparency = 0.35
+
+local head = Instance.new("Frame")
+head.Size = UDim2.new(1, 0, 0, 30)
+head.BackgroundColor3 = C.head
+head.BorderSizePixel = 0
+head.Active = true
+head.Parent = win
+Instance.new("UICorner", head).CornerRadius = UDim.new(0, 10)
+
+local title = Instance.new("TextLabel")
+title.Text = "SERVER TALK · NORMAL MODE"
+title.Position = UDim2.fromOffset(10, 0)
+title.Size = UDim2.fromOffset(260, 30)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 11
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextColor3 = C.text
+title.Parent = head
+
+local status = Instance.new("TextLabel")
+status.Text = "idle"
+status.Position = UDim2.fromOffset(276, 0)
+status.Size = UDim2.fromOffset(360, 30)
+status.BackgroundTransparency = 1
+status.Font = Enum.Font.Code
+status.TextSize = 9
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.TextTruncate = Enum.TextTruncate.AtEnd
+status.TextColor3 = C.muted
+status.Parent = head
+
+local content = Instance.new("Frame")
+content.Position = UDim2.fromOffset(8, 38)
+content.Size = UDim2.fromOffset(W - 16, H - 46)
+content.BackgroundColor3 = C.panel
+content.BorderSizePixel = 0
+content.Parent = win
+Instance.new("UICorner", content).CornerRadius = UDim.new(0, 7)
+
+local hint = Instance.new("TextLabel")
+hint.Text = "Tokens: !job  !offer  !vehicle  !car  !inv   |   @Part = loose/world instance   #Car = player car   |   nil = nil"
+hint.Position = UDim2.fromOffset(8, 8)
+hint.Size = UDim2.fromOffset(636, 40)
+hint.BackgroundTransparency = 1
+hint.Font = Enum.Font.Code
+hint.TextSize = 9
+hint.TextWrapped = true
+hint.TextXAlignment = Enum.TextXAlignment.Left
+hint.TextColor3 = C.muted
+hint.Parent = content
+
+local out = textBox(content, 8, 52, 636, 330, "server answers")
+
+local input = inputBox(
+	content,
+	8,
+	390,
+	636,
+	26,
+	"RemoteName | arg1 | arg2     OR     Module.Func | arg1"
+)
+
+local function refresh()
+	local text = #lines > 0 and table.concat(lines, "\n") or "(empty)"
+	if out.Text ~= text then out.Text = text end
+end
+refresh = refresh
+
+local function invoke()
+	local target, args = parseArgs(input.Text)
+	if not target then return end
+
+	local r = findRemote(target)
+	if not r then
+		status.Text = "no remote: " .. tostring(target)
+		talk("[ASK] " .. target .. " -> REMOTE NOT FOUND")
+		return
+	end
+
+	local okEvent, isEvent = pcall(function() return r:IsA("RemoteEvent") end)
+	if okEvent and isEvent then
+		status.Text = "this is an event - use FIRE"
+		talk("[ASK] " .. target .. " -> USE FIRE, NOT INVOKE")
+		return
+	end
+
+	status.Text = "calling " .. target
+
+	task.spawn(function()
+		local ok, a, b, c, d, e = pcall(function()
+			return r:InvokeServer(unpackArgs(args))
+		end)
+
+		talk(
+			"[ASK] "
+			.. target
+			.. " ("
+			.. argCount(args)
+			.. " args) -> "
+			.. fmtReturns(ok, a, b, c, d, e)
+		)
+
+		status.Text = ok and "answer received" or "error received"
+	end)
+end
+
+local function fire()
+	local target, args = parseArgs(input.Text)
+	if not target then return end
+
+	local r = findRemote(target)
+	if not r then
+		status.Text = "no remote: " .. tostring(target)
+		talk("[FIRE] " .. target .. " -> REMOTE NOT FOUND")
+		return
+	end
+
+	local okFunc, isFunc = pcall(function() return r:IsA("RemoteFunction") end)
+	if okFunc and isFunc then
+		status.Text = "this is a function - use INVOKE"
+		talk("[FIRE] " .. target .. " -> USE INVOKE, NOT FIRE")
+		return
+	end
+
+	local ok, err = pcall(function()
+		r:FireServer(unpackArgs(args))
+	end)
+
+	talk(
+		"[FIRE] "
+		.. target
+		.. " ("
+		.. argCount(args)
+		.. " args) -> "
+		.. (ok and "sent" or ("ERR " .. tostring(err)))
+	)
+
+	status.Text = ok and "event fired" or "error received"
+end
+
+local function moduleCall()
+	local target, args = parseArgs(input.Text)
+	if not target then return end
+
+	local parts = {}
+	for p in target:gmatch("[^%.]+") do
+		parts[#parts + 1] = p
+	end
+
+	local modName = table.remove(parts, 1)
+	local m = findModule(modName)
+
+	if not m then
+		status.Text = "no module: " .. tostring(modName)
+		talk("[MOD] " .. target .. " -> MODULE NOT FOUND")
+		return
+	end
+
+	local fn = m
+	for _, k in ipairs(parts) do
+		if type(fn) ~= "table" then
+			status.Text = "bad path"
+			talk("[MOD] " .. target .. " -> BAD PATH")
+			return
+		end
+		fn = fn[k]
+	end
+
+	if type(fn) ~= "function" then
+		status.Text = "not a function"
+		talk("[MOD] " .. target .. " -> NOT A FUNCTION")
+		return
+	end
+
+	task.spawn(function()
+		local ok, a, b, c, d = pcall(function()
+			return fn(unpackArgs(args))
+		end)
+
+		talk(
+			"[MOD] "
+			.. target
+			.. " ("
+			.. argCount(args)
+			.. " args) -> "
+			.. fmtReturns(ok, a, b, c, d)
+		)
+
+		status.Text = ok and "module answered" or "module error"
+	end)
+end
+
+local function dataDump()
+	local d = data(true)
+	local found, seen = {}, {}
+
+	local function walk(t, path, depth)
+		if type(t) ~= "table" or depth > 3 or #found > 350 then return end
+		if seen[t] then return end
+		seen[t] = true
+
+		for k, v in pairs(t) do
+			local val
+			if type(v) == "table" then
+				local n = 0
+				for _ in pairs(v) do n = n + 1 end
+				val = "table{" .. n .. "}"
+			else
+				val = tostring(v)
+			end
+
+			found[#found + 1] = path .. "." .. tostring(k) .. " = " .. val
+
+			if type(v) == "table" and depth < 3 then
+				walk(v, path .. "." .. tostring(k), depth + 1)
+			end
+		end
+	end
+
+	walk(d, "ClientData", 0)
+
+	for _, line in ipairs(found) do
+		talk("[DATA] " .. line)
+	end
+
+	status.Text = #found .. " data lines"
+end
+
+local function remoteDump()
+	local found, seen = {}, {}
+
+	for _, c in ipairs(RS:GetDescendants()) do
+		local ok, cls = pcall(function() return c.ClassName end)
+
+		if ok and (
+			cls == "RemoteEvent"
+			or cls == "RemoteFunction"
+			or cls == "BindableEvent"
+			or cls == "BindableFunction"
+		) then
+			local full = c:GetFullName()
+			if not seen[full] then
+				seen[full] = true
+				found[#found + 1] = full .. " [" .. cls .. "]"
+			end
+		end
+	end
+
+	table.sort(found)
+
+	for _, line in ipairs(found) do
+		talk("[DUMP] " .. line)
+	end
+
+	status.Text = #found .. " remotes"
+end
+
+btn("INVOKE", content, 8, 456, 80, 24, C.accent).MouseButton1Click:Connect(invoke)
+btn("FIRE", content, 94, 456, 70, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(fire)
+btn("MODULE", content, 170, 456, 80, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(moduleCall)
+btn("DATA", content, 256, 456, 70, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
+btn("DUMP", content, 332, 456, 70, 24, C.surf).MouseButton1Click:Connect(remoteDump)
+
+btn("CLEAR", content, 408, 456, 70, 24, C.surf).MouseButton1Click:Connect(function()
+	lines = {}
+	out.Text = "(empty)"
+	input.Text = ""
+	status.Text = "idle"
+end)
+
+local copyBtn = btn("COPY", content, 484, 456, 70, 24, C.accent)
+copyBtn.MouseButton1Click:Connect(function()
+	local ok = copy(out.Text, copyBtn, "COPY")
+	status.Text = ok and "copied" or "copy failed"
+end)
+
+btn("X", head, 720, 3, 30, 24, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(function()
+	pcall(function() gui.Parent = nil end)
+	gui:Destroy()
+end)
+
+local dragging, dragStart, startPos, dragConn
+
+head.InputBegan:Connect(function(inputObj)
+	if inputObj.UserInputType ~= Enum.UserInputType.MouseButton1
+		and inputObj.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+
+	dragging = true
+	dragStart = inputObj.Position
+	startPos = win.Position
+
+	if dragConn then dragConn:Disconnect() end
+
+	dragConn = UIS.InputChanged:Connect(function(move)
+		if not dragging then return end
+		if move.UserInputType ~= Enum.UserInputType.MouseMovement
+			and move.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+
+		local d = move.Position - dragStart
+		win.Position = UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + d.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + d.Y
+		)
+	end)
+end)
+
+UIS.InputEnded:Connect(function(inputObj)
+	if inputObj.UserInputType == Enum.UserInputType.MouseButton1
+		or inputObj.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+talk("SERVER TALK ready · normal mode")
+talk("Buttons: INVOKE / FIRE / MODULE / DATA / DUMP")
+talk("Example: PreviewJobParts | !job")
+talk("Example: AcceptCustomerJob | !offer")
+
+boot.Visible = false
+
+end)
+
+if not bootOk then
+	boot.Text = "ERROR: " .. tostring(bootErr)
+	boot.Visible = true
+end
+
+gui.Parent = playerGui
