@@ -1,5 +1,5 @@
--- SERVER TALK compact tabbed · script runner + strict part tokens
-print("[ServerTalk] compact tabbed loading")
+-- SERVER TALK compact sidebar tabs · script runner + strict part tokens
+print("[ServerTalk] compact sidebar loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -17,10 +17,10 @@ gui.DisplayOrder = 50
 
 local boot = Instance.new("TextLabel")
 boot.Position = UDim2.fromOffset(8, 8)
-boot.Size = UDim2.fromOffset(400, 40)
+boot.Size = UDim2.fromOffset(360, 36)
 boot.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
 boot.Font = Enum.Font.Code
-boot.TextSize = 10
+boot.TextSize = 9
 boot.TextWrapped = true
 boot.TextXAlignment = Enum.TextXAlignment.Left
 boot.TextColor3 = Color3.fromRGB(255, 120, 120)
@@ -56,7 +56,7 @@ local refresh = function() end
 
 local function talk(msg)
 	lines[#lines + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
-	if #lines > 600 then table.remove(lines, 1) end
+	if #lines > 400 then table.remove(lines, 1) end
 	if refresh then pcall(refresh) end
 end
 
@@ -608,7 +608,7 @@ local function btn(text, parent, x, y, w, h, color)
 	local b = Instance.new("TextButton")
 	b.Text = text
 	b.Position = UDim2.fromOffset(x, y)
-	b.Size = UDim2.fromOffset(w, h or 22)
+	b.Size = UDim2.fromOffset(w, h or 20)
 	b.BackgroundColor3 = base
 	b.BorderSizePixel = 0
 	b.AutoButtonColor = false
@@ -663,7 +663,7 @@ local function inputBox(parent, x, y, w, h, ph)
 	b.BackgroundColor3 = C.surf
 	b.BorderSizePixel = 0
 	b.Font = Enum.Font.Code
-	b.TextSize = 9
+	b.TextSize = 8
 	b.TextColor3 = C.text
 	b.PlaceholderText = ph or ""
 	b.ClearTextOnFocus = false
@@ -718,10 +718,10 @@ local function copy(text, b, label)
 	return ok
 end
 
-local W, H = 560, 460
+local W, H = 480, 350
 
 local win = Instance.new("Frame")
-win.Position = UDim2.new(0, 10, 0, 30)
+win.Position = UDim2.new(0, 8, 0, 24)
 win.Size = UDim2.fromOffset(W, H)
 win.BackgroundColor3 = C.bg
 win.BorderSizePixel = 0
@@ -743,7 +743,7 @@ stroke.Thickness = 1
 stroke.Transparency = 0.35
 
 local head = Instance.new("Frame")
-head.Size = UDim2.new(1, 0, 0, 28)
+head.Size = UDim2.new(1, 0, 0, 26)
 head.BackgroundColor3 = C.head
 head.BorderSizePixel = 0
 head.Active = true
@@ -753,18 +753,18 @@ Instance.new("UICorner", head).CornerRadius = UDim.new(0, 8)
 local title = Instance.new("TextLabel")
 title.Text = "SERVER TALK"
 title.Position = UDim2.fromOffset(8, 0)
-title.Size = UDim2.fromOffset(110, 28)
+title.Size = UDim2.fromOffset(90, 26)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
-title.TextSize = 10
+title.TextSize = 9
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = C.text
 title.Parent = head
 
 local status = Instance.new("TextLabel")
 status.Text = "idle"
-status.Position = UDim2.fromOffset(122, 0)
-status.Size = UDim2.fromOffset(380, 28)
+status.Position = UDim2.fromOffset(100, 0)
+status.Size = UDim2.fromOffset(340, 26)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Code
 status.TextSize = 8
@@ -773,66 +773,53 @@ status.TextTruncate = Enum.TextTruncate.AtEnd
 status.TextColor3 = C.muted
 status.Parent = head
 
+local sidebar = Instance.new("Frame")
+sidebar.Position = UDim2.fromOffset(6, 32)
+sidebar.Size = UDim2.fromOffset(64, H - 38)
+sidebar.BackgroundColor3 = C.panel
+sidebar.BorderSizePixel = 0
+sidebar.Parent = win
+Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 5)
+
 local content = Instance.new("Frame")
-content.Position = UDim2.fromOffset(6, 34)
-content.Size = UDim2.fromOffset(W - 12, H - 40)
+content.Position = UDim2.fromOffset(74, 32)
+content.Size = UDim2.fromOffset(W - 80, H - 38)
 content.BackgroundColor3 = C.panel
 content.BorderSizePixel = 0
 content.Parent = win
-Instance.new("UICorner", content).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", content).CornerRadius = UDim.new(0, 5)
 
 local tabs, tabBtns = {}, {}
 
-for i, name in ipairs({ "CMD", "SCRIPT", "DATA" }) do
-	local b = btn(name, content, 6 + (i - 1) * 62, 4, 56, 20, i == 1 and C.accent or C.surf)
-	tabBtns[name] = b
-end
-
-local out = textBox(content, 6, 30, 536, 176, "server answers")
-
-local pages = Instance.new("Frame")
-pages.Position = UDim2.fromOffset(6, 212)
-pages.Size = UDim2.fromOffset(536, 200)
-pages.BackgroundTransparency = 1
-pages.Parent = content
-
-for _, name in ipairs({ "CMD", "SCRIPT", "DATA" }) do
+for i, name in ipairs({ "SERVER", "SCRIPT", "DATA" }) do
 	local p = Instance.new("Frame")
 	p.Size = UDim2.fromScale(1, 1)
 	p.BackgroundTransparency = 1
-	p.Visible = (name == "CMD")
-	p.Parent = pages
+	p.Visible = (i == 1)
+	p.Parent = content
 	tabs[name] = p
-end
 
-local function switchTab(name)
-	for k, p in pairs(tabs) do p.Visible = (k == name) end
+	local b = btn(name, sidebar, 4, 6 + (i - 1) * 26, 56, 20, i == 1 and C.accent or C.surf)
+	tabBtns[name] = b
 
-	for k, b in pairs(tabBtns) do
-		local c = (k == name) and C.accent or C.surf
-		pcall(function() b:SetAttribute("BaseColor", c) end)
-		b.BackgroundColor3 = c
-	end
-end
-
-for _, name in ipairs({ "CMD", "SCRIPT", "DATA" }) do
-	tabBtns[name].MouseButton1Click:Connect(function()
+	b.MouseButton1Click:Connect(function()
 		switchTab(name)
 	end)
 end
 
--- CMD tab
-local input = inputBox(tabs.CMD, 4, 4, 528, 22, "Remote | arg1 | arg2")
+-- SERVER page
+local serverOut = textBox(tabs.SERVER, 4, 4, 392, 140, "server answers")
+local input = inputBox(tabs.SERVER, 4, 148, 392, 20, "Remote | arg1 | arg2")
 input.Text = ""
 
--- SCRIPT tab
-local delayBox = inputBox(tabs.SCRIPT, 4, 4, 52, 22, "delay")
+-- SCRIPT page
+local delayBox = inputBox(tabs.SCRIPT, 4, 4, 44, 20, "delay")
 delayBox.Text = "0"
 
 local delayHint = Instance.new("TextLabel")
 delayHint.Text = "sec/line"
-delayHint.Position = UDim2.fromOffset(60, 4)
-delayHint.Size = UDim2.fromOffset(60, 22)
+delayHint.Position = UDim2.fromOffset(52, 4)
+delayHint.Size = UDim2.fromOffset(60, 20)
 delayHint.BackgroundTransparency = 1
 delayHint.Font = Enum.Font.Code
 delayHint.TextSize = 8
@@ -840,20 +827,16 @@ delayHint.TextXAlignment = Enum.TextXAlignment.Left
 delayHint.TextColor3 = C.muted
 delayHint.Parent = tabs.SCRIPT
 
-local scriptBox = codeBox(
-	tabs.SCRIPT,
-	4,
-	30,
-	528,
-	126,
-	"FIRE | RepairPart | !loose:Block | Wear | nil"
-)
+local scriptBox = codeBox(tabs.SCRIPT, 4, 28, 392, 160, "FIRE | RepairPart | !loose:Block | Wear | nil")
+local scriptOut = textBox(tabs.SCRIPT, 4, 216, 392, 88, "script log")
 
--- DATA tab info
+-- DATA page
+local dataOut = textBox(tabs.DATA, 4, 30, 392, 88, "data log")
+
 local info = Instance.new("TextLabel")
-info.Text = "TOKENS\n!job  !offer  !vehicle  !car\n!part:Name   !engine:Name   !chassis:Name\n!loose:Name   !loose:Name#2   #ExactName   @Name   #Car   nil\n\nSCRIPT MODES\nFIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment"
-info.Position = UDim2.fromOffset(4, 34)
-info.Size = UDim2.fromOffset(528, 150)
+info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil"
+info.Position = UDim2.fromOffset(4, 122)
+info.Size = UDim2.fromOffset(392, 176)
 info.BackgroundTransparency = 1
 info.Font = Enum.Font.Code
 info.TextSize = 8
@@ -865,11 +848,24 @@ info.Parent = tabs.DATA
 
 refresh = function()
 	local text = #lines > 0 and table.concat(lines, "\n") or "(empty)"
-	if out.Text ~= text then out.Text = text end
+
+	if serverOut.Text ~= text then serverOut.Text = text end
+	if scriptOut.Text ~= text then scriptOut.Text = text end
+	if dataOut.Text ~= text then dataOut.Text = text end
 end
 
 local function clearInput()
 	input.Text = ""
+end
+
+local function switchTab(name)
+	for k, p in pairs(tabs) do p.Visible = (k == name) end
+
+	for k, b in pairs(tabBtns) do
+		local c = (k == name) and C.accent or C.surf
+		pcall(function() b:SetAttribute("BaseColor", c) end)
+		b.BackgroundColor3 = c
+	end
 end
 
 local function performCall(mode, raw)
@@ -883,7 +879,7 @@ local function performCall(mode, raw)
 	if mode == "ASK" then
 		local r = findRemote(target)
 		if not r then
-			status.Text = "no remote: " .. tostring(target)
+			status.Text = "no remote"
 			talk("[ASK] " .. target .. " -> REMOTE NOT FOUND")
 			return false
 		end
@@ -891,7 +887,7 @@ local function performCall(mode, raw)
 		local okEvent, isEvent = pcall(function() return r:IsA("RemoteEvent") end)
 		if okEvent and isEvent then
 			status.Text = "event - use FIRE"
-			talk("[ASK] " .. target .. " -> USE FIRE, NOT ASK")
+			talk("[ASK] " .. target .. " -> USE FIRE")
 			return false
 		end
 
@@ -916,7 +912,7 @@ local function performCall(mode, raw)
 	elseif mode == "FIRE" then
 		local r = findRemote(target)
 		if not r then
-			status.Text = "no remote: " .. tostring(target)
+			status.Text = "no remote"
 			talk("[FIRE] " .. target .. " -> REMOTE NOT FOUND")
 			return false
 		end
@@ -924,7 +920,7 @@ local function performCall(mode, raw)
 		local okFunc, isFunc = pcall(function() return r:IsA("RemoteFunction") end)
 		if okFunc and isFunc then
 			status.Text = "function - use ASK"
-			talk("[FIRE] " .. target .. " -> USE ASK, NOT FIRE")
+			talk("[FIRE] " .. target .. " -> USE ASK")
 			return false
 		end
 
@@ -954,7 +950,7 @@ local function performCall(mode, raw)
 		local m = findModule(modName)
 
 		if not m then
-			status.Text = "no module: " .. tostring(modName)
+			status.Text = "no module"
 			talk("[MOD] " .. target .. " -> MODULE NOT FOUND")
 			return false
 		end
@@ -1041,7 +1037,7 @@ local function execOne(line)
 		return performCall("MOD", rest)
 	end
 
-	talk("[RUN] unknown mode: " .. mode .. " | " .. line)
+	talk("[RUN] unknown mode: " .. mode)
 	return false
 end
 
@@ -1121,67 +1117,67 @@ local function loadRepairExample()
 	status.Text = "repair example loaded"
 end
 
--- CMD buttons
-local copyViewBtn = btn("COPY", tabs.CMD, 4, 32, 48, 22, C.accent)
+-- SERVER buttons
+local copyViewBtn = btn("COPY", tabs.SERVER, 4, 172, 44, 20, C.accent)
 copyViewBtn.MouseButton1Click:Connect(function()
-	local ok = copy(out.Text, copyViewBtn, "COPY")
+	local ok = copy(serverOut.Text, copyViewBtn, "COPY")
 	status.Text = ok and "copied view" or "copy failed"
 end)
 
-local copyAllBtn = btn("COPY ALL", tabs.CMD, 56, 32, 64, 22, Color3.fromRGB(65, 85, 145))
+local copyAllBtn = btn("ALL", tabs.SERVER, 52, 172, 40, 20, Color3.fromRGB(65, 85, 145))
 copyAllBtn.MouseButton1Click:Connect(function()
-	local ok = copy(table.concat(lines, "\n"), copyAllBtn, "COPY ALL")
+	local ok = copy(table.concat(lines, "\n"), copyAllBtn, "ALL")
 	status.Text = ok and "copied all" or "copy failed"
 end)
 
-btn("CLEAR", tabs.CMD, 124, 32, 52, 22, C.surf).MouseButton1Click:Connect(function()
+btn("CLEAR", tabs.SERVER, 96, 172, 48, 20, C.surf).MouseButton1Click:Connect(function()
 	lines = {}
-	out.Text = "(empty)"
+	refresh()
 	clearInput()
 	status.Text = "idle"
 end)
 
-btn("ASK", tabs.CMD, 180, 32, 48, 22, C.accent).MouseButton1Click:Connect(function()
+btn("ASK", tabs.SERVER, 148, 172, 40, 20, C.accent).MouseButton1Click:Connect(function()
 	local raw = input.Text
 	clearInput()
 	task.spawn(function() performCall("ASK", raw) end)
 end)
 
-btn("FIRE", tabs.CMD, 232, 32, 48, 22, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(function()
+btn("FIRE", tabs.SERVER, 192, 172, 40, 20, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(function()
 	local raw = input.Text
 	clearInput()
 	task.spawn(function() performCall("FIRE", raw) end)
 end)
 
-btn("MOD", tabs.CMD, 284, 32, 48, 22, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(function()
+btn("MOD", tabs.SERVER, 236, 172, 40, 20, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(function()
 	local raw = input.Text
 	clearInput()
 	task.spawn(function() performCall("MOD", raw) end)
 end)
 
 -- SCRIPT buttons
-btn("RUN", tabs.SCRIPT, 4, 162, 54, 22, Color3.fromRGB(45, 120, 70)).MouseButton1Click:Connect(runScript)
-btn("STOP", tabs.SCRIPT, 62, 162, 48, 22, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(stopScript)
-btn("EXAMPLE", tabs.SCRIPT, 114, 162, 62, 22, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(loadRepairExample)
+btn("RUN", tabs.SCRIPT, 4, 192, 44, 20, Color3.fromRGB(45, 120, 70)).MouseButton1Click:Connect(runScript)
+btn("STOP", tabs.SCRIPT, 52, 192, 40, 20, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(stopScript)
+btn("EXAMPLE", tabs.SCRIPT, 96, 192, 56, 20, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(loadRepairExample)
 
-local copyScriptBtn = btn("COPY SCRIPT", tabs.SCRIPT, 180, 162, 82, 22, Color3.fromRGB(65, 85, 145))
+local copyScriptBtn = btn("COPY", tabs.SCRIPT, 156, 192, 44, 20, Color3.fromRGB(65, 85, 145))
 copyScriptBtn.MouseButton1Click:Connect(function()
-	local ok = copy(scriptBox.Text, copyScriptBtn, "COPY SCRIPT")
+	local ok = copy(scriptBox.Text, copyScriptBtn, "COPY")
 	status.Text = ok and "copied script" or "copy failed"
 end)
 
-btn("CLEAR", tabs.SCRIPT, 266, 162, 52, 22, C.surf).MouseButton1Click:Connect(function()
+btn("CLEAR", tabs.SCRIPT, 204, 192, 48, 20, C.surf).MouseButton1Click:Connect(function()
 	scriptBox.Text = ""
 	status.Text = "script cleared"
 end)
 
--- DATA buttons
+-- DATA functions
 local function dataDump()
 	local d = data(true)
 	local found, seen = {}, {}
 
 	local function walk(t, path, depth)
-		if type(t) ~= "table" or depth > 3 or #found > 350 then return end
+		if type(t) ~= "table" or depth > 3 or #found > 300 then return end
 		if seen[t] then return end
 		seen[t] = true
 
@@ -1312,12 +1308,24 @@ local function remoteDump()
 	status.Text = #found .. " remotes"
 end
 
-btn("DATA", tabs.DATA, 4, 4, 52, 22, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
-btn("TASK", tabs.DATA, 60, 4, 52, 22, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(taskDump)
-btn("PARTS", tabs.DATA, 116, 4, 52, 22, Color3.fromRGB(170, 90, 90)).MouseButton1Click:Connect(partsDump)
-btn("DUMP", tabs.DATA, 172, 4, 52, 22, C.surf).MouseButton1Click:Connect(remoteDump)
+btn("DATA", tabs.DATA, 4, 4, 44, 20, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
+btn("TASK", tabs.DATA, 52, 4, 44, 20, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(taskDump)
+btn("PARTS", tabs.DATA, 100, 4, 44, 20, Color3.fromRGB(170, 90, 90)).MouseButton1Click:Connect(partsDump)
+btn("DUMP", tabs.DATA, 148, 4, 44, 20, C.surf).MouseButton1Click:Connect(remoteDump)
 
-btn("X", head, 522, 3, 28, 22, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(function()
+local copyDataBtn = btn("COPY", tabs.DATA, 196, 4, 44, 20, C.accent)
+copyDataBtn.MouseButton1Click:Connect(function()
+	local ok = copy(table.concat(lines, "\n"), copyDataBtn, "COPY")
+	status.Text = ok and "copied all" or "copy failed"
+end)
+
+btn("CLEAR", tabs.DATA, 244, 4, 48, 20, C.surf).MouseButton1Click:Connect(function()
+	lines = {}
+	refresh()
+	status.Text = "idle"
+end)
+
+btn("X", head, 444, 3, 26, 20, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(function()
 	runGen = runGen + 1
 	pcall(function() gui.Parent = nil end)
 	gui:Destroy()
@@ -1361,12 +1369,12 @@ UIS.InputEnded:Connect(function(inputObj)
 	end
 end)
 
-switchTab("CMD")
+switchTab("SERVER")
 
 talk("SERVER TALK compact ready")
-talk("Tabs: CMD / SCRIPT / DATA")
-talk("SCRIPT: FIRE / ASK / MOD / WAIT / REPEAT / LOG")
-talk("Click EXAMPLE in SCRIPT tab for repair script")
+talk("Side tabs: SERVER / SCRIPT / DATA")
+talk("SCRIPT tab: EXAMPLE then RUN")
+talk("STOP aborts script")
 
 boot.Visible = false
 
