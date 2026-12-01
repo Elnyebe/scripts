@@ -1,4 +1,4 @@
--- SERVER TALK standalone · normal mode + installed/loose part tokens
+-- SERVER TALK standalone · strict installed/loose part tokens + PARTS dump
 print("[ServerTalk] standalone loading")
 
 local Players = game:GetService("Players")
@@ -166,9 +166,7 @@ local function canon(c)
 	local t = c:gsub("[%s_]+", "")
 	t = t:gsub("^%l", string.upper)
 
-	if t == "Engine" or t == "EngineBlock" or t == "Motor" then
-		return "Block"
-	end
+	if t == "EngineBlock" then return "Block" end
 	if t == "Intake" then return "IntakeManifold" end
 	if t == "Exhaust" then return "ExhaustManifold" end
 	if t == "Valve" then return "ValveCover" end
@@ -178,6 +176,21 @@ local function canon(c)
 	return t
 end
 
+local NAME_SET = {
+	Block = true,
+	EngineBlock = true,
+	Battery = true,
+	Radiator = true,
+	Transmission = true,
+	Gearbox = true,
+	ValveCover = true,
+	IntakeManifold = true,
+	ExhaustManifold = true,
+	Intercooler = true,
+	Wiring = true,
+	ECU = true,
+}
+
 local function attrOf(inst, name)
 	if not inst then return nil end
 	local ok, v = pcall(function() return inst:GetAttribute(name) end)
@@ -185,15 +198,24 @@ local function attrOf(inst, name)
 	return nil
 end
 
-local function catOfInst(inst)
+local function strictCat(inst)
 	local raw = attrOf(inst, "EngineCategory")
-	local c = canon(raw)
-	if c then return c end
-
-	local ok, name = pcall(function() return inst.Name end)
-	if ok then return canon(name) end
-
+	if type(raw) == "string" then return canon(raw) end
 	return nil
+end
+
+local function nameCat(inst)
+	local ok, name = pcall(function() return inst.Name end)
+	if not ok or type(name) ~= "string" then return nil end
+
+	local t = name:gsub("[%s_]+", "")
+	if not NAME_SET[t] then return nil end
+
+	return canon(t)
+end
+
+local function catOfInst(inst)
+	return strictCat(inst) or nameCat(inst)
 end
 
 local function descOf(inst, root)
@@ -211,15 +233,21 @@ end
 local function resolveIn(root, cat, skip)
 	if not root or not cat then return nil end
 
-	local okDesc, desc = pcall(function()
-		return root:GetDescendants()
-	end)
+	local function scan(r, extraSkip)
+		if not r then return nil end
 
-	if not okDesc then return nil end
+		local okDesc, desc = pcall(function()
+			return r:GetDescendants()
+		end)
 
-	for _, d in ipairs(desc) do
-		if not (skip and descOf(d, skip)) then
-			if catOfInst(d) == cat then
+		if not okDesc then return nil end
+
+		for _, d in ipairs(desc) do
+			local skipIt = false
+			if skip and descOf(d, skip) then skipIt = true end
+			if extraSkip and descOf(d, extraSkip) then skipIt = true end
+
+			if not skipIt and catOfInst(d) == cat then
 				local okM, isM = pcall(function() return d:IsA("Model") end)
 				local okB, isB = pcall(function() return d:IsA("BasePart") end)
 
@@ -227,7 +255,7 @@ local function resolveIn(root, cat, skip)
 					local top = d
 					local p = d.Parent
 
-					while p and p ~= root and descOf(p, root) do
+					while p and p ~= r and descOf(p, r) do
 						if catOfInst(p) == cat then top = p end
 						p = p.Parent
 					end
@@ -236,9 +264,18 @@ local function resolveIn(root, cat, skip)
 				end
 			end
 		end
+
+		return nil
 	end
 
-	return nil
+	local misc = root:FindFirstChild("Misc")
+	if misc then
+		local hit = scan(misc)
+		if hit then return hit end
+		return scan(root, misc)
+	end
+
+	return scan(root)
 end
 
 local function safeRequire(inst)
@@ -381,11 +418,21 @@ local function resolveToken(p)
 		local cj = type(d) == "table" and field(d, "CustomerJobs", nil) or nil
 		local jobs = array(field(cj, "ActiveJobs", nil), 8)
 
+		local job = activeJob()
+		local car = job and findCar(job)
+		local misc = car and car:FindFirstChild("Misc")
+
 		if key:sub(1, 5) == "part:" then
-			local cat = canon(key:sub(6))
-			local job = activeJob()
-			local car = job and findCar(job)
-			return resolveIn(car, cat)
+			return resolveIn(car, canon(key:sub(6)))
+
+		elseif key:sub(1, 7) == "engine:" then
+			local engine = misc and misc:FindFirstChild("Engine")
+			return resolveIn(engine, canon(key:sub(8)))
+
+		elseif key:sub(1, 8) == "chassis:" then
+			local chassis = misc
+				and (misc:FindFirstChild("ChassisParts") or misc:FindFirstChild("PartSlot"))
+			return resolveIn(chassis, canon(key:sub(9)))
 
 		elseif key:sub(1, 6) == "loose:" then
 			local cat = canon(key:sub(7))
@@ -413,8 +460,8 @@ local function resolveToken(p)
 
 		elseif key == "car" then
 			for _, j in ipairs(jobs) do
-				local car = findCar(j)
-				if car then return car end
+				local c = findCar(j)
+				if c then return c end
 			end
 
 		elseif key == "inv" or key == "item" then
@@ -651,7 +698,7 @@ content.Parent = win
 Instance.new("UICorner", content).CornerRadius = UDim.new(0, 7)
 
 local hint = Instance.new("TextLabel")
-hint.Text = "Tokens: !job !offer !vehicle !car !part:Name !loose:Name @Name #Car nil   |   !part = installed in job car   !loose = floor/loose part"
+hint.Text = "Tokens: !job !offer !vehicle !car !part:Name !engine:Name !chassis:Name !loose:Name @Name #Car nil   |   !part = installed · !loose = floor/loose"
 hint.Position = UDim2.fromOffset(8, 8)
 hint.Size = UDim2.fromOffset(728, 40)
 hint.BackgroundTransparency = 1
@@ -894,6 +941,48 @@ local function taskDump()
 	status.Text = n .. " tasks"
 end
 
+local function partsDump()
+	clearInput()
+
+	local job = activeJob()
+	local car = job and findCar(job)
+
+	if not car then
+		talk("[PART] no active job car")
+		return
+	end
+
+	local okDesc, desc = pcall(function()
+		return car:GetDescendants()
+	end)
+
+	if not okDesc then
+		talk("[PART] scan failed")
+		return
+	end
+
+	local n = 0
+
+	for _, d in ipairs(desc) do
+		local cat = strictCat(d) or nameCat(d)
+
+		if cat then
+			n = n + 1
+			local okFull, full = pcall(function() return d:GetFullName() end)
+			talk(
+				"[PART] "
+				.. tostring(okFull and full or d.Name)
+				.. " | cat="
+				.. cat
+				.. " | src="
+				.. (strictCat(d) and "attr" or "name")
+			)
+		end
+	end
+
+	status.Text = n .. " car parts"
+end
+
 local function remoteDump()
 	clearInput()
 
@@ -925,27 +1014,27 @@ local function remoteDump()
 	status.Text = #found .. " remotes"
 end
 
-btn("INVOKE", content, 8, 456, 78, 24, C.accent).MouseButton1Click:Connect(invoke)
-btn("FIRE", content, 92, 456, 64, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(fire)
-btn("MODULE", content, 162, 456, 76, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(moduleCall)
-btn("DATA", content, 244, 456, 64, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
-btn("TASK", content, 314, 456, 64, 24, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(taskDump)
-btn("DUMP", content, 384, 456, 64, 24, C.surf).MouseButton1Click:Connect(remoteDump)
-
-btn("CLEAR", content, 454, 456, 64, 24, C.surf).MouseButton1Click:Connect(function()
+btn("INVOKE", content, 8, 456, 70, 24, C.accent).MouseButton1Click:Connect(invoke)
+btn("FIRE", content, 82, 456, 56, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(fire)
+btn("MODULE", content, 142, 456, 70, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(moduleCall)
+btn("DATA", content, 216, 456, 54, 24, Color3.fromRGB(90, 130, 90)).MouseButton1Click:Connect(dataDump)
+btn("TASK", content, 274, 456, 54, 24, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(taskDump)
+btn("PARTS", content, 332, 456, 58, 24, Color3.fromRGB(170, 90, 90)).MouseButton1Click:Connect(partsDump)
+btn("DUMP", content, 394, 456, 54, 24, C.surf).MouseButton1Click:Connect(remoteDump)
+btn("CLEAR", content, 452, 456, 54, 24, C.surf).MouseButton1Click:Connect(function()
 	lines = {}
 	out.Text = "(empty)"
 	clearInput()
 	status.Text = "idle"
 end)
 
-local copyViewBtn = btn("COPY", content, 524, 456, 70, 24, C.accent)
+local copyViewBtn = btn("COPY", content, 510, 456, 60, 24, C.accent)
 copyViewBtn.MouseButton1Click:Connect(function()
 	local ok = copy(out.Text, copyViewBtn, "COPY")
 	status.Text = ok and "copied view" or "copy failed"
 end)
 
-local copyAllBtn = btn("COPY ALL", content, 600, 456, 80, 24, Color3.fromRGB(65, 85, 145))
+local copyAllBtn = btn("COPY ALL", content, 574, 456, 76, 24, Color3.fromRGB(65, 85, 145))
 copyAllBtn.MouseButton1Click:Connect(function()
 	local ok = copy(table.concat(lines, "\n"), copyAllBtn, "COPY ALL")
 	status.Text = ok and "copied all" or "copy failed"
@@ -994,11 +1083,10 @@ UIS.InputEnded:Connect(function(inputObj)
 	end
 end)
 
-talk("SERVER TALK ready · installed/loose tokens")
-talk("Tokens added: !part:Category and !loose:Category")
-talk("Buttons: INVOKE / FIRE / MODULE / DATA / TASK / DUMP")
-talk("Example: DetachEnginePart | !part:Wiring")
-talk("Example: InstallEngineComponent | !car | !loose:Block | nil")
+talk("SERVER TALK ready · strict part tokens")
+talk("New: !engine:Name / !chassis:Name / PARTS button")
+talk("Example: DetachEnginePart | !engine:ExhaustManifold")
+talk("Example: DetachChassisPart | !chassis:ECU")
 
 boot.Visible = false
 
