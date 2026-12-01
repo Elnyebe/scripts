@@ -1,5 +1,5 @@
--- Remote Job Bot r5 · auto OFF · JOB + CAR sniper tabs
-print("[JobBot] r5 loading")
+-- Remote Job Bot r6 · JOB / CAR / GO / SERVER console
+print("[JobBot] r6 loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -36,7 +36,7 @@ if old and old ~= gui then old:Destroy() end
 
 local unpackFn = unpack or table.unpack
 
--- ================= remotes =================
+-- ================= remotes / modules =================
 
 local function safeRequire(inst)
 	if not inst then return nil end
@@ -74,10 +74,25 @@ local ClientData = safeRequire(Modules and Modules:FindFirstChild("ClientData"))
 local CarAssembly = safeRequire(Shared and Shared:FindFirstChild("CarAssembly"))
 local PartCondition = safeRequire(Shared and Shared:FindFirstChild("PartCondition"))
 
+local function findModule(name)
+	local list = {}
+	if Shared then list[#list + 1] = Shared:FindFirstChild(name, true) end
+	if Modules then list[#list + 1] = Modules:FindFirstChild(name, true) end
+	list[#list + 1] = RS:FindFirstChild(name, true)
+
+	for _, inst in ipairs(list) do
+		if inst then
+			local ok, m = pcall(require, inst)
+			if ok and type(m) == "table" then return m end
+		end
+	end
+	return nil
+end
+
 -- ================= state =================
 
 local S = { auto = false, busy = false, action = "off" }
-local logs, taskLines = {}, {}
+local logs, taskLines, srvLines = {}, {}, {}
 local LOG_MAX = 300
 local tracked = {}
 _G.__RemoteJobState = S
@@ -85,6 +100,11 @@ _G.__RemoteJobState = S
 local function log(msg)
 	logs[#logs + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
 	if #logs > LOG_MAX then table.remove(logs, 1) end
+end
+
+local function srvLog(msg)
+	srvLines[#srvLines + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
+	if #srvLines > 400 then table.remove(srvLines, 1) end
 end
 
 local function field(t, k, d)
@@ -345,7 +365,7 @@ local function cleanEnough(e)
 	return repairable(e.inst, e.cat) <= 0
 end
 
--- ================= teardown / repair / install =================
+-- ================= job logic =================
 
 local DETACH_ORDER = {
 	"Battery", "Wiring", "ECU", "IntakeManifold", "ExhaustManifold",
@@ -560,8 +580,6 @@ local function installAll(car)
 	end
 end
 
--- ================= completion =================
-
 local function tasksDone(job)
 	local ts = array(field(job, "Tasks", nil), 64)
 	if #ts == 0 then return nil end
@@ -666,8 +684,6 @@ local function process(job)
 	end
 end
 
--- ================= loop =================
-
 local lastJob = nil
 local working = false
 local accepting = false
@@ -723,7 +739,7 @@ local function tick()
 	end
 end
 
--- ================= UI =================
+-- ================= UI base =================
 
 local C = {
 	bg = Color3.fromRGB(16, 16, 20), head = Color3.fromRGB(28, 28, 34),
@@ -760,9 +776,9 @@ head.Parent = win
 Instance.new("UICorner", head).CornerRadius = UDim.new(0, 10)
 
 local title = Instance.new("TextLabel")
-title.Text = "JOB BOT  /  CAR SNIPER"
+title.Text = "JOB BOT / SNIPER / SERVER"
 title.Position = UDim2.fromOffset(10, 0)
-title.Size = UDim2.fromOffset(170, 30)
+title.Size = UDim2.fromOffset(190, 30)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -772,8 +788,8 @@ title.Parent = head
 
 local status = Instance.new("TextLabel")
 status.Text = "MANUAL - off"
-status.Position = UDim2.fromOffset(176, 0)
-status.Size = UDim2.fromOffset(150, 30)
+status.Position = UDim2.fromOffset(196, 0)
+status.Size = UDim2.fromOffset(130, 30)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Gotham
 status.TextSize = 10
@@ -822,6 +838,22 @@ local function textBox(parent, x, y, w, h, ph)
 	return b
 end
 
+local function inputBox(parent, x, y, w, h, ph)
+	local b = Instance.new("TextBox")
+	b.Position = UDim2.fromOffset(x, y)
+	b.Size = UDim2.fromOffset(w, h)
+	b.BackgroundColor3 = C.surf
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.Code
+	b.TextSize = 10
+	b.TextColor3 = C.text
+	b.PlaceholderText = ph or ""
+	b.ClearTextOnFocus = false
+	b.Parent = parent
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+	return b
+end
+
 local sidebar = Instance.new("Frame")
 sidebar.Position = UDim2.fromOffset(8, 38)
 sidebar.Size = UDim2.fromOffset(86, H - 46)
@@ -839,7 +871,7 @@ content.Parent = win
 Instance.new("UICorner", content).CornerRadius = UDim.new(0, 7)
 
 local tabs, tabBtns = {}, {}
-local tabNames = { "JOB", "CAR", "GO" }
+local tabNames = { "JOB", "CAR", "GO", "SERVER" }
 for i, n in ipairs(tabNames) do
 	local t = Instance.new("Frame")
 	t.Size = UDim2.fromScale(1, 1)
@@ -867,7 +899,7 @@ autoBtn.MouseButton1Click:Connect(function()
 	status.Text = S.auto and "AUTO - armed" or "MANUAL - off"
 end)
 
--- JOB tab: log / tasks / bay in one place
+-- JOB tab
 local jobTab = tabs.JOB
 local logBox = textBox(jobTab, 8, 8, 360, 292, "log")
 local taskBox = textBox(jobTab, 8, 308, 360, 158, "tasks")
@@ -876,19 +908,7 @@ local bayBox = textBox(jobTab, 376, 8, 268, 458, "bay")
 -- CAR tab
 local carTab = tabs.CAR
 local carOut = textBox(carTab, 8, 8, 636, 352, "scan results")
-local carInput = Instance.new("TextBox")
-carInput.Position = UDim2.fromOffset(8, 368)
-carInput.Size = UDim2.fromOffset(636, 24)
-carInput.BackgroundColor3 = C.surf
-carInput.BorderSizePixel = 0
-carInput.Font = Enum.Font.Code
-carInput.TextSize = 10
-carInput.TextColor3 = C.text
-carInput.PlaceholderText = "remote name | arg1 | arg2"
-carInput.ClearTextOnFocus = false
-carInput.Parent = carTab
-Instance.new("UICorner", carInput).CornerRadius = UDim.new(0, 5)
-
+local carInput = inputBox(carTab, 8, 368, 636, 24, "remote name | arg1 | arg2")
 local carStatus = Instance.new("TextLabel")
 carStatus.Position = UDim2.fromOffset(442, 398)
 carStatus.Size = UDim2.fromOffset(202, 24)
@@ -933,19 +953,7 @@ for i, name in ipairs(places) do
 	end)
 end
 
-local travelBox = Instance.new("TextBox")
-travelBox.Position = UDim2.fromOffset(8, 112)
-travelBox.Size = UDim2.fromOffset(560, 24)
-travelBox.BackgroundColor3 = C.surf
-travelBox.BorderSizePixel = 0
-travelBox.Font = Enum.Font.Code
-travelBox.TextSize = 10
-travelBox.TextColor3 = C.text
-travelBox.PlaceholderText = "custom location"
-travelBox.ClearTextOnFocus = false
-travelBox.Parent = goTab
-Instance.new("UICorner", travelBox).CornerRadius = UDim.new(0, 5)
-
+local travelBox = inputBox(goTab, 8, 112, 560, 24, "custom location")
 btn("Go", goTab, 574, 112, 64, 24, C.accent).MouseButton1Click:Connect(function()
 	local name = travelBox.Text
 	if name == "" then return end
@@ -955,6 +963,51 @@ btn("Go", goTab, 574, 112, 64, 24, C.accent).MouseButton1Click:Connect(function(
 	end)
 	goInfo.Text = name .. " -> " .. tostring(a)
 end)
+
+-- SERVER tab
+local srvTab = tabs.SERVER
+local srvOut = textBox(srvTab, 8, 8, 636, 326, "server answers")
+local srvInput = inputBox(srvTab, 8, 342, 636, 24, "RemoteName | arg1 | arg2   OR   Module.Func | arg1")
+local srvStatus = Instance.new("TextLabel")
+srvStatus.Position = UDim2.fromOffset(8, 408)
+srvStatus.Size = UDim2.fromOffset(636, 24)
+srvStatus.BackgroundTransparency = 1
+srvStatus.Font = Enum.Font.Code
+srvStatus.TextSize = 9
+srvStatus.TextXAlignment = Enum.TextXAlignment.Left
+srvStatus.TextTruncate = Enum.TextTruncate.AtEnd
+srvStatus.TextColor3 = C.muted
+srvStatus.Text = "idle"
+srvStatus.Parent = srvTab
+
+-- ================= shared parse helpers =================
+
+local function parseArgs(raw)
+	local parts = {}
+	for p in raw:gmatch("[^|]+") do
+		p = p:gsub("^%s+", ""):gsub("%s+$", "")
+		if p ~= "" then parts[#parts + 1] = p end
+	end
+	local target = table.remove(parts, 1)
+	local args = {}
+	for _, p in ipairs(parts) do
+		if p == "true" then
+			args[#args + 1] = true
+		elseif p == "false" then
+			args[#args + 1] = false
+		else
+			local n = tonumber(p)
+			args[#args + 1] = n or p
+		end
+	end
+	return target, args
+end
+
+local function fmtReturns(ok, a, b, c, d)
+	if not ok then return "ERR " .. tostring(a) end
+	return "OK a=" .. tostring(a) .. " b=" .. tostring(b)
+		.. " c=" .. tostring(c) .. " d=" .. tostring(d)
+end
 
 -- ================= CAR tab logic =================
 
@@ -1030,31 +1083,13 @@ local function remoteDump()
 	carSet(#lines > 0 and table.concat(lines, "\n") or "no remotes found")
 end
 
-local function callRemote()
-	local raw = carInput.Text
-	if raw == "" then return end
-	local parts = {}
-	for p in raw:gmatch("[^|]+") do
-		p = p:gsub("^%s+", ""):gsub("%s+$", "")
-		if p ~= "" then parts[#parts + 1] = p end
-	end
-	local name = table.remove(parts, 1)
-	local r = findRemote(name)
+local function carCall()
+	local target, args = parseArgs(carInput.Text)
+	if not target then return end
+	local r = findRemote(target)
 	if not r then
-		carStatus.Text = "no remote: " .. tostring(name)
+		carStatus.Text = "no remote: " .. tostring(target)
 		return
-	end
-
-	local args = {}
-	for _, p in ipairs(parts) do
-		if p == "true" then
-			args[#args + 1] = true
-		elseif p == "false" then
-			args[#args + 1] = false
-		else
-			local n = tonumber(p)
-			args[#args + 1] = n or p
-		end
 	end
 
 	local ok, a, b = pcall(function()
@@ -1066,11 +1101,12 @@ local function callRemote()
 	carStatus.Text = ok
 		and ("OK " .. tostring(a) .. " " .. tostring(b))
 		or ("ERR " .. tostring(a))
+	srvLog("[CAR] " .. target .. " -> " .. fmtReturns(ok, a, b))
 end
 
 btn("SCAN", carTab, 8, 398, 84, 24, C.accent).MouseButton1Click:Connect(scanCars)
 btn("REMOTES", carTab, 98, 398, 90, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(remoteDump)
-btn("CALL", carTab, 194, 398, 84, 24, Color3.fromRGB(70, 140, 90)).MouseButton1Click:Connect(callRemote)
+btn("CALL", carTab, 194, 398, 84, 24, Color3.fromRGB(70, 140, 90)).MouseButton1Click:Connect(carCall)
 btn("CLEAR", carTab, 284, 398, 70, 24, C.surf).MouseButton1Click:Connect(function()
 	carSet("")
 	carInput.Text = ""
@@ -1082,7 +1118,185 @@ btn("COPY", carTab, 360, 398, 70, 24, C.accent).MouseButton1Click:Connect(functi
 	carStatus.Text = ok and "copied" or "copy failed"
 end)
 
--- header copy buttons
+-- ================= SERVER console logic =================
+
+local function srvRefresh()
+	local text = #srvLines > 0 and table.concat(srvLines, "\n") or "(empty)"
+	if srvOut.Text ~= text then srvOut.Text = text end
+end
+
+local function srvInvoke()
+	local target, args = parseArgs(srvInput.Text)
+	if not target then return end
+	local r = findRemote(target)
+	if not r then
+		srvStatus.Text = "no remote: " .. tostring(target)
+		srvLog("[ASK] " .. target .. " -> REMOTE NOT FOUND")
+		return
+	end
+
+	srvStatus.Text = "calling " .. target
+	task.spawn(function()
+		local ok, a, b, c, d = pcall(function()
+			return r:InvokeServer(unpackFn(args))
+		end)
+		local res = fmtReturns(ok, a, b, c, d)
+		srvLog("[ASK] " .. target .. " (" .. #args .. " args) -> " .. res)
+		srvStatus.Text = ok and "answer received" or "error received"
+		srvRefresh()
+	end)
+end
+
+local function srvFire()
+	local target, args = parseArgs(srvInput.Text)
+	if not target then return end
+	local r = findRemote(target)
+	if not r then
+		srvStatus.Text = "no remote: " .. tostring(target)
+		srvLog("[FIRE] " .. target .. " -> REMOTE NOT FOUND")
+		return
+	end
+
+	local ok, err = pcall(function() r:FireServer(unpackFn(args)) end)
+	srvLog("[FIRE] " .. target .. " (" .. #args .. " args) -> "
+		.. (ok and "sent" or ("ERR " .. tostring(err))))
+	srvStatus.Text = ok and "event fired" or "error received"
+	srvRefresh()
+end
+
+local function srvModule()
+	local target, args = parseArgs(srvInput.Text)
+	if not target then return end
+	local parts = {}
+	for p in target:gmatch("[^%.]+") do parts[#parts + 1] = p end
+	local modName = table.remove(parts, 1)
+	local m = findModule(modName)
+
+	if not m then
+		srvStatus.Text = "no module: " .. tostring(modName)
+		srvLog("[MOD] " .. target .. " -> MODULE NOT FOUND")
+		return
+	end
+
+	local fn = m
+	for _, k in ipairs(parts) do
+		if type(fn) ~= "table" then
+			srvStatus.Text = "bad path"
+			srvLog("[MOD] " .. target .. " -> BAD PATH")
+			return
+		end
+		fn = fn[k]
+	end
+
+	if type(fn) ~= "function" then
+		srvStatus.Text = "not a function"
+		srvLog("[MOD] " .. target .. " -> NOT A FUNCTION")
+		return
+	end
+
+	task.spawn(function()
+		local ok, a, b, c = pcall(function() return fn(unpackFn(args)) end)
+		srvLog("[MOD] " .. target .. " (" .. #args .. " args) -> "
+			.. fmtReturns(ok, a, b, c))
+		srvStatus.Text = ok and "module answered" or "module error"
+		srvRefresh()
+	end)
+end
+
+local function srvNilProbe()
+	local target = parseArgs(srvInput.Text)
+	if not target then return end
+	local r = findRemote(target)
+	if not r then
+		srvStatus.Text = "no remote: " .. tostring(target)
+		srvLog("[NIL] " .. target .. " -> REMOTE NOT FOUND")
+		return
+	end
+
+	task.spawn(function()
+		local ok, a, b = pcall(function() return r:InvokeServer() end)
+		srvLog("[NIL] " .. target .. " (0 args) -> " .. fmtReturns(ok, a, b))
+		srvStatus.Text = ok and "answer received" or "error received"
+		srvRefresh()
+	end)
+end
+
+local function srvDump()
+	local lines, seen = {}, {}
+	for _, c in ipairs(RS:GetDescendants()) do
+		local ok, cls = pcall(function() return c.ClassName end)
+		if ok and (cls == "RemoteEvent" or cls == "RemoteFunction"
+			or cls == "BindableEvent" or cls == "BindableFunction") then
+			local full = c:GetFullName()
+			if not seen[full] then
+				seen[full] = true
+				lines[#lines + 1] = full .. " [" .. cls .. "]"
+			end
+		end
+	end
+	table.sort(lines)
+	for _, line in ipairs(lines) do srvLog("[DUMP] " .. line) end
+	srvRefresh()
+	srvStatus.Text = #lines .. " remotes"
+end
+
+local function srvAskAll()
+	local keywords = {
+		"buy", "auction", "upgrade", "tune", "car", "vehicle", "job",
+		"part", "repair", "install", "detach", "store", "shop",
+		"purchase", "bid", "sell", "order", "deliver",
+	}
+	local found = {}
+	for _, c in ipairs(RS:GetDescendants()) do
+		local ok, isFn = pcall(function() return c:IsA("RemoteFunction") end)
+		if ok and isFn then
+			local low = c.Name:lower()
+			for _, k in ipairs(keywords) do
+				if low:find(k) then
+					found[#found + 1] = c
+					break
+				end
+			end
+		end
+	end
+
+	srvLog("[ASKALL] probing " .. #found .. " remotes with 0 args")
+	srvRefresh()
+
+	task.spawn(function()
+		for i, c in ipairs(found) do
+			if i > 40 then break end
+			local ok, a, b = pcall(function() return c:InvokeServer() end)
+			srvLog("[ASKALL] " .. c:GetFullName() .. " -> "
+				.. fmtReturns(ok, a, b))
+			srvRefresh()
+			task.wait(0.12)
+		end
+		srvStatus.Text = "done"
+	end)
+end
+
+btn("INVOKE", srvTab, 8, 374, 84, 24, C.accent).MouseButton1Click:Connect(srvInvoke)
+btn("FIRE", srvTab, 98, 374, 78, 24, Color3.fromRGB(70, 90, 150)).MouseButton1Click:Connect(srvFire)
+btn("MODULE", srvTab, 182, 374, 84, 24, Color3.fromRGB(120, 90, 170)).MouseButton1Click:Connect(srvModule)
+btn("NIL", srvTab, 272, 374, 70, 24, Color3.fromRGB(150, 90, 70)).MouseButton1Click:Connect(srvNilProbe)
+btn("DUMP", srvTab, 348, 374, 70, 24, C.surf).MouseButton1Click:Connect(srvDump)
+btn("ASKALL", srvTab, 424, 374, 78, 24, Color3.fromRGB(150, 120, 60)).MouseButton1Click:Connect(srvAskAll)
+btn("CLEAR", srvTab, 508, 374, 70, 24, C.surf).MouseButton1Click:Connect(function()
+	srvLines = {}
+	srvOut.Text = "(empty)"
+	srvInput.Text = ""
+	srvStatus.Text = "idle"
+end)
+btn("COPY", srvTab, 584, 374, 60, 24, C.accent).MouseButton1Click:Connect(function()
+	local ok = false
+	if type(setclipboard) == "function" then ok = pcall(setclipboard, srvOut.Text) end
+	if not ok and type(toclipboard) == "function" then ok = pcall(toclipboard, srvOut.Text) end
+	srvStatus.Text = ok and "copied" or "copy failed"
+end)
+
+-- ================= header copy =================
+
 local function clip(text)
 	if type(setclipboard) == "function" and pcall(setclipboard, text) then return true end
 	if type(toclipboard) == "function" and pcall(toclipboard, text) then return true end
@@ -1092,11 +1306,6 @@ end
 local function copy(text, b, label)
 	local ok = clip(text)
 	b.Text = ok and "Copied" or "Failed"
-	pcall(function()
-		if not ok then
-			b.Text = label
-		end
-	end)
 	task.delay(1.2, function() if b.Parent then b.Text = label end end)
 end
 
@@ -1150,11 +1359,12 @@ local function refreshJobUI()
 	if logBox.Text ~= lt then logBox.Text = lt end
 	local tt = #taskLines > 0 and table.concat(taskLines, "\n") or "(empty)"
 	if taskBox.Text ~= tt then taskBox.Text = tt end
+	srvRefresh()
 end
 
-log("r5 ready · auto OFF")
-log("JOB tab: log / tasks / bay")
-log("CAR tab: SCAN / REMOTES / CALL")
+log("r6 ready · auto OFF")
+log("JOB / CAR / GO / SERVER tabs")
+log("SERVER: INVOKE / FIRE / MODULE / NIL / ASKALL")
 
 task.spawn(function()
 	while not gui.Parent do task.wait() end
