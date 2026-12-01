@@ -1,5 +1,5 @@
--- SERVER TALK compact sidebar tabs · loose-only tokens + copy fallback
-print("[ServerTalk] loose-only loading")
+-- SERVER TALK compact sidebar tabs · loose-only tokens + INV dump + copy fallback
+print("[ServerTalk] INV dump loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -131,6 +131,13 @@ end
 
 local function field(t, k, d)
 	if type(t) ~= "table" then return d end
+	local ok, v = pcall(function() return t[k] end)
+	if ok and v ~= nil then return v end
+	return d
+end
+
+local function pfield(t, k, d)
+	if not t then return d end
 	local ok, v = pcall(function() return t[k] end)
 	if ok and v ~= nil then return v end
 	return d
@@ -503,8 +510,7 @@ local function resolveToken(p)
 			end
 
 		elseif key == "offer" then
-			local cjj = field(cj, "Offers", nil)
-			for _, o in ipairs(array(cjj, 16)) do
+			for _, o in ipairs(array(field(cj, "Offers", nil), 16)) do
 				return tostring(field(o, "Id", ""))
 			end
 
@@ -519,11 +525,20 @@ local function resolveToken(p)
 				if c then return c end
 			end
 
-		elseif key == "inv" or key == "item" then
+		elseif key:sub(1, 3) == "inv" or key:sub(1, 4) == "item" then
+			local _, idx = parseIndexedToken(key)
+			local n = 0
+
 			for _, item in ipairs(array(field(d, "Inventory", nil), 250)) do
-				local md = field(item, "Metadata", nil)
-				return tostring(field(item, "UUID", field(md, "UUID", "")))
+				n = n + 1
+
+				if not idx or n == idx then
+					local md = pfield(item, "Metadata", nil)
+					return tostring(pfield(item, "UUID", pfield(md, "UUID", "")))
+				end
 			end
+
+			return nil
 		end
 
 		return nil
@@ -906,7 +921,7 @@ local scriptOut = textBox(tabs.SCRIPT, 4, 216, 392, 88, "script log")
 local dataOut = textBox(tabs.DATA, 4, 30, 392, 88, "data log")
 
 local info = Instance.new("TextLabel")
-info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil\n\n!loose/@ only search LooseParts now"
+info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil\n!inv  !inv#2  !item#3\n\nDATA tab has LOOSE and INV buttons"
 info.Position = UDim2.fromOffset(4, 122)
 info.Size = UDim2.fromOffset(392, 176)
 info.BackgroundTransparency = 1
@@ -1327,6 +1342,38 @@ local function looseDump()
 	status.Text = n .. " loose parts"
 end
 
+local function invDump()
+	local d = data(true)
+	local inv = field(d, "Inventory", nil)
+	local items = array(inv, 250)
+
+	if #items == 0 then
+		talk("[INV] empty")
+		return
+	end
+
+	for i, item in ipairs(items) do
+		local md = pfield(item, "Metadata", nil)
+
+		talk(
+			"[INV] "
+			.. i
+			.. " uuid="
+			.. tostring(pfield(item, "UUID", pfield(md, "UUID", "?")))
+			.. " item="
+			.. tostring(pfield(item, "ItemId", pfield(md, "ItemId", "?")))
+			.. " class="
+			.. tostring(pfield(item, "Class", pfield(md, "Class", "?")))
+			.. " owner="
+			.. tostring(pfield(item, "OwnerUID", pfield(md, "OwnerUID", "?")))
+			.. " name="
+			.. tostring(pfield(item, "Name", pfield(md, "Name", "?")))
+		)
+	end
+
+	status.Text = #items .. " inventory items"
+end
+
 local function remoteDump()
 	local found, seen = {}, {}
 
@@ -1410,13 +1457,14 @@ btn("TASK", tabs.DATA, 52, 4, 44, 20, Color3.fromRGB(150, 110, 70)).MouseButton1
 btn("PARTS", tabs.DATA, 100, 4, 44, 20, Color3.fromRGB(170, 90, 90)).MouseButton1Click:Connect(partsDump)
 btn("DUMP", tabs.DATA, 148, 4, 44, 20, C.surf).MouseButton1Click:Connect(remoteDump)
 btn("LOOSE", tabs.DATA, 196, 4, 44, 20, Color3.fromRGB(90, 150, 150)).MouseButton1Click:Connect(looseDump)
+btn("INV", tabs.DATA, 244, 4, 44, 20, Color3.fromRGB(120, 150, 90)).MouseButton1Click:Connect(invDump)
 
-local copyDataBtn = btn("COPY", tabs.DATA, 244, 4, 44, 20, C.accent)
+local copyDataBtn = btn("COPY", tabs.DATA, 292, 4, 44, 20, C.accent)
 copyDataBtn.MouseButton1Click:Connect(function()
 	copy(table.concat(lines, "\n"), copyDataBtn, "COPY", dataOut)
 end)
 
-btn("CLEAR", tabs.DATA, 292, 4, 48, 20, C.surf).MouseButton1Click:Connect(function()
+btn("CLEAR", tabs.DATA, 340, 4, 44, 20, C.surf).MouseButton1Click:Connect(function()
 	lines = {}
 	refresh()
 	status.Text = "idle"
@@ -1468,9 +1516,9 @@ end)
 
 showTab("SERVER")
 
-talk("SERVER TALK loose-only ready")
-talk("!loose/@ now only search LooseParts")
-talk("DATA tab has LOOSE button")
+talk("SERVER TALK INV ready")
+talk("DATA tab: DATA TASK PARTS DUMP LOOSE INV COPY CLEAR")
+talk("Tokens now include !inv#2")
 talk("COPY selects text if clipboard is blocked")
 
 boot.Visible = false
