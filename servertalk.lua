@@ -1,5 +1,5 @@
--- SERVER TALK compact sidebar tabs · script runner + strict part tokens
-print("[ServerTalk] compact sidebar loading")
+-- SERVER TALK compact sidebar tabs · clean tab wiring
+print("[ServerTalk] clean sidebar loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -8,6 +8,12 @@ local UIS = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+
+-- kill old GUI before anything else can fail
+local oldGui = playerGui:FindFirstChild("ServerTalkGui")
+if oldGui then
+	oldGui:Destroy()
+end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "ServerTalkGui"
@@ -30,10 +36,8 @@ boot.Parent = gui
 
 local bootOk, bootErr = pcall(function()
 
-local old = playerGui:FindFirstChild("ServerTalkGui")
-if old and old ~= gui then old:Destroy() end
-
 local unpackFn = unpack or table.unpack
+
 local NIL_SENTINEL = setmetatable({}, {
 	__tostring = function() return "nil" end
 })
@@ -47,7 +51,6 @@ local C = {
 	text = Color3.fromRGB(236, 236, 242),
 	muted = Color3.fromRGB(140, 140, 155),
 	accent = Color3.fromRGB(90, 120, 255),
-	ok = Color3.fromRGB(80, 200, 120),
 	line = Color3.fromRGB(60, 60, 74),
 }
 
@@ -56,8 +59,12 @@ local refresh = function() end
 
 local function talk(msg)
 	lines[#lines + 1] = os.date("%H:%M:%S") .. " " .. tostring(msg)
-	if #lines > 400 then table.remove(lines, 1) end
-	if refresh then pcall(refresh) end
+	if #lines > 400 then
+		table.remove(lines, 1)
+	end
+	if refresh then
+		pcall(refresh)
+	end
 end
 
 local function fmtVal(v, depth, seen)
@@ -188,10 +195,15 @@ local NAME_SET = {
 	Transmission = true,
 	Gearbox = true,
 	ValveCover = true,
+	Valve = true,
 	IntakeManifold = true,
+	Intake = true,
 	ExhaustManifold = true,
+	Exhaust = true,
 	Intercooler = true,
 	Wiring = true,
+	Wire = true,
+	Harness = true,
 	ECU = true,
 }
 
@@ -208,14 +220,23 @@ local function strictCat(inst)
 	return nil
 end
 
-local function nameCat(inst)
+local function normalizedName(inst)
 	local ok, name = pcall(function() return inst.Name end)
 	if not ok or type(name) ~= "string" then return nil end
+	return name:gsub("[%s_]+", "")
+end
 
-	local t = name:gsub("[%s_]+", "")
-	if not NAME_SET[t] then return nil end
+local function exactNameCat(inst, cat)
+	local n = normalizedName(inst)
+	if n == cat then return cat end
+	return nil
+end
 
-	return canon(t)
+local function nameCat(inst)
+	local n = normalizedName(inst)
+	if not n then return nil end
+	if not NAME_SET[n] then return nil end
+	return canon(n)
 end
 
 local function catOfInst(inst)
@@ -248,26 +269,41 @@ local function resolveIn(root, cat, skip, want)
 
 		local found = 0
 
-		for _, d in ipairs(desc) do
-			local skipIt = false
-			if skip and descOf(d, skip) then skipIt = true end
-			if extraSkip and descOf(d, extraSkip) then skipIt = true end
+		for pass = 1, 2 do
+			for _, d in ipairs(desc) do
+				local skipIt = false
+				if skip and descOf(d, skip) then skipIt = true end
+				if extraSkip and descOf(d, extraSkip) then skipIt = true end
 
-			if not skipIt and catOfInst(d) == cat then
-				local okM, isM = pcall(function() return d:IsA("Model") end)
-				local okB, isB = pcall(function() return d:IsA("BasePart") end)
+				local exact = exactNameCat(d, cat)
+				local match = false
 
-				if (okM and isM) or (okB and isB) then
-					local top = d
-					local p = d.Parent
+				if pass == 1 then
+					match = exact ~= nil
+				else
+					match = (not exact) and (catOfInst(d) == cat)
+				end
 
-					while p and p ~= r and descOf(p, r) do
-						if catOfInst(p) == cat then top = p end
-						p = p.Parent
+				if not skipIt and match then
+					local okM, isM = pcall(function() return d:IsA("Model") end)
+					local okB, isB = pcall(function() return d:IsA("BasePart") end)
+
+					if (okM and isM) or (okB and isB) then
+						local top = d
+						local p = d.Parent
+
+						while p and p ~= r and descOf(p, r) do
+							if exactNameCat(p, cat) or strictCat(p) == cat then
+								top = p
+							end
+							p = p.Parent
+						end
+
+						found = found + 1
+						if not wantLimit or found == wantLimit then
+							return top
+						end
 					end
-
-					found = found + 1
-					if not wantLimit or found == wantLimit then return top end
 				end
 			end
 		end
@@ -301,11 +337,13 @@ local cache = { at = 0, d = nil }
 
 local function data(force)
 	local now = os.clock()
+
 	if not force and cache.d and now - cache.at < 0.4 then
 		return cache.d
 	end
 
 	local d = nil
+
 	if ClientData and type(ClientData.Get) == "function" then
 		local ok, r = pcall(function() return ClientData.Get(true) end)
 		if ok and type(r) == "table" then d = r end
@@ -430,8 +468,18 @@ local function resolveToken(p)
 
 	elseif c == "#" then
 		local name = p:sub(2)
+
+		local job = activeJob()
+		local car = job and findCar(job)
+
+		if car then
+			local hit = car:FindFirstChild(name, true)
+			if hit then return hit end
+		end
+
 		local cars = WS:FindFirstChild("__PLAYERCARS")
 		if cars then return cars:FindFirstChild(name, true) end
+
 		return nil
 
 	elseif c == "!" then
@@ -463,6 +511,7 @@ local function resolveToken(p)
 			local body, idx = parseIndexedToken(key:sub(7))
 			local cat = canon(body)
 			local debris = WS:FindFirstChild("__DEBRIS")
+
 			local hit = resolveIn(debris, cat, nil, idx)
 			if hit then return hit end
 
@@ -505,6 +554,7 @@ end
 
 local function parseArgs(raw)
 	local parts = {}
+
 	for p in tostring(raw or ""):gmatch("[^|]+") do
 		p = trim(p)
 		if p ~= "" then parts[#parts + 1] = p end
@@ -602,6 +652,8 @@ local function splitLines(raw)
 	return out
 end
 
+local buttonColor = setmetatable({}, { __mode = "k" })
+
 local function btn(text, parent, x, y, w, h, color)
 	local base = color or C.surf
 
@@ -617,7 +669,7 @@ local function btn(text, parent, x, y, w, h, color)
 	b.TextColor3 = C.text
 	b.Parent = parent
 
-	pcall(function() b:SetAttribute("BaseColor", base) end)
+	buttonColor[b] = base
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
 
 	b.MouseEnter:Connect(function()
@@ -625,8 +677,7 @@ local function btn(text, parent, x, y, w, h, color)
 	end)
 
 	b.MouseLeave:Connect(function()
-		local ok, c = pcall(function() return b:GetAttribute("BaseColor") end)
-		b.BackgroundColor3 = (ok and c) or base
+		b.BackgroundColor3 = buttonColor[b] or base
 	end)
 
 	return b
@@ -790,30 +841,38 @@ content.Parent = win
 Instance.new("UICorner", content).CornerRadius = UDim.new(0, 5)
 
 local tabs, tabBtns = {}, {}
+local tabNames = { "SERVER", "SCRIPT", "DATA" }
 
-local function switchTab(name)
-	for k, p in pairs(tabs) do p.Visible = (k == name) end
-
-	for k, b in pairs(tabBtns) do
-		local c = (k == name) and C.accent or C.surf
-		pcall(function() b:SetAttribute("BaseColor", c) end)
-		b.BackgroundColor3 = c
-	end
-end
-
-for i, name in ipairs({ "SERVER", "SCRIPT", "DATA" }) do
+-- create pages first
+for i, name in ipairs(tabNames) do
 	local p = Instance.new("Frame")
 	p.Size = UDim2.fromScale(1, 1)
 	p.BackgroundTransparency = 1
 	p.Visible = (i == 1)
 	p.Parent = content
 	tabs[name] = p
+end
 
+local function showTab(name)
+	for k, p in pairs(tabs) do
+		p.Visible = (k == name)
+	end
+
+	for k, b in pairs(tabBtns) do
+		local c = (k == name) and C.accent or C.surf
+		buttonColor[b] = c
+		b.BackgroundColor3 = c
+	end
+end
+
+-- create tab buttons after showTab exists
+for i, name in ipairs(tabNames) do
+	local tabName = name
 	local b = btn(name, sidebar, 4, 6 + (i - 1) * 26, 56, 20, i == 1 and C.accent or C.surf)
-	tabBtns[name] = b
+	tabBtns[tabName] = b
 
 	b.MouseButton1Click:Connect(function()
-		switchTab(name)
+		showTab(tabName)
 	end)
 end
 
@@ -870,6 +929,7 @@ end
 
 local function performCall(mode, raw)
 	local target, args = parseArgs(raw)
+
 	if not target then
 		status.Text = "bad command"
 		talk("[" .. mode .. "] empty or invalid command")
@@ -878,6 +938,7 @@ local function performCall(mode, raw)
 
 	if mode == "ASK" then
 		local r = findRemote(target)
+
 		if not r then
 			status.Text = "no remote"
 			talk("[ASK] " .. target .. " -> REMOTE NOT FOUND")
@@ -911,6 +972,7 @@ local function performCall(mode, raw)
 
 	elseif mode == "FIRE" then
 		local r = findRemote(target)
+
 		if not r then
 			status.Text = "no remote"
 			talk("[FIRE] " .. target .. " -> REMOTE NOT FOUND")
@@ -1369,9 +1431,9 @@ UIS.InputEnded:Connect(function(inputObj)
 	end
 end)
 
-switchTab("SERVER")
+showTab("SERVER")
 
-talk("SERVER TALK compact ready")
+talk("SERVER TALK clean ready")
 talk("Side tabs: SERVER / SCRIPT / DATA")
 talk("SCRIPT tab: EXAMPLE then RUN")
 talk("STOP aborts script")
