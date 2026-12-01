@@ -1,5 +1,5 @@
--- SERVER TALK compact sidebar tabs · loose-only tokens + INV dump + copy fallback
-print("[ServerTalk] INV dump loading")
+-- SERVER TALK compact sidebar tabs · INV dump + ATTRS probe + copy fallback
+print("[ServerTalk] ATTRS probe loading")
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -510,7 +510,8 @@ local function resolveToken(p)
 			end
 
 		elseif key == "offer" then
-			for _, o in ipairs(array(field(cj, "Offers", nil), 16)) do
+			local cjj = field(cj, "Offers", nil)
+			for _, o in ipairs(array(cjj, 16)) do
 				return tostring(field(o, "Id", ""))
 			end
 
@@ -921,7 +922,7 @@ local scriptOut = textBox(tabs.SCRIPT, 4, 216, 392, 88, "script log")
 local dataOut = textBox(tabs.DATA, 4, 30, 392, 88, "data log")
 
 local info = Instance.new("TextLabel")
-info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil\n!inv  !inv#2  !item#3\n\nDATA tab has LOOSE and INV buttons"
+info.Text = "FIRE | Remote | args\nASK | Remote | args\nMOD | Module.Func | args\nATTR | !loose:Wiring#2\nWAIT | 0.2\nREPEAT | 3 | FIRE | Remote | args\nLOG | text\n-- comment\n\nTokens:\n!job !offer !vehicle !car\n!part:Name !engine:Name !chassis:Name\n!loose:Name !loose:Name#2 #ExactName @Name nil\n!inv  !inv#2  !item#3\n\nSERVER has ATTR and ATTRS buttons"
 info.Position = UDim2.fromOffset(4, 122)
 info.Size = UDim2.fromOffset(392, 176)
 info.BackgroundTransparency = 1
@@ -1071,6 +1072,81 @@ local function performCall(mode, raw)
 	return false
 end
 
+local function attrLine(inst)
+	local ok, attrs = pcall(function()
+		local fn = typeof
+		if not fn or fn(inst) ~= "Instance" then return nil end
+		return inst:GetAttributes()
+	end)
+
+	if not ok or type(attrs) ~= "table" then return nil end
+
+	local out = {}
+	for k, val in pairs(attrs) do
+		out[#out + 1] = tostring(k) .. "=" .. tostring(val)
+	end
+
+	table.sort(out)
+	return table.concat(out, " | ")
+end
+
+local function attrDump(token)
+	local v = resolveToken(trim(token))
+
+	if v == nil then
+		talk("[ATTR] unresolved " .. tostring(token))
+		return false
+	end
+
+	local okInst, isInst = pcall(function()
+		local fn = typeof
+		return fn and fn(v) == "Instance"
+	end)
+
+	if not okInst or not isInst then
+		talk("[ATTR] not an Instance: " .. tostring(v))
+		return false
+	end
+
+	talk("[ATTR] " .. instLabel(v))
+
+	local attrs = attrLine(v)
+	if attrs and attrs ~= "" then
+		talk("[ATTR] " .. attrs)
+	else
+		talk("[ATTR] (no attributes)")
+	end
+
+	return true
+end
+
+local function allLooseAttrs()
+	local loose = looseRoot()
+
+	if not loose then
+		talk("[ATTRS] no LooseParts root")
+		return
+	end
+
+	local n = 0
+
+	for _, d in ipairs(loose:GetDescendants()) do
+		local okM, isM = pcall(function() return d:IsA("Model") end)
+		local okB, isB = pcall(function() return d:IsA("BasePart") end)
+
+		if (okM and isM) or (okB and isB) then
+			local attrs = attrLine(d)
+
+			if attrs and attrs ~= "" then
+				n = n + 1
+				talk("[ATTRS] " .. instLabel(d) .. " | " .. attrs)
+			end
+		end
+	end
+
+	status.Text = n .. " loose attr sets"
+end
+
 local runGen = 0
 
 local function execOne(line)
@@ -1106,6 +1182,9 @@ local function execOne(line)
 		end
 
 		return true
+
+	elseif mode == "ATTR" then
+		return attrDump(rest)
 
 	elseif mode == "ASK" or mode == "INVOKE" then
 		return performCall("ASK", rest)
@@ -1438,6 +1517,18 @@ btn("MOD", tabs.SERVER, 236, 172, 40, 20, Color3.fromRGB(120, 90, 170)).MouseBut
 	task.spawn(function() performCall("MOD", raw) end)
 end)
 
+btn("ATTR", tabs.SERVER, 280, 172, 44, 20, Color3.fromRGB(120, 120, 150)).MouseButton1Click:Connect(function()
+	local raw = trim(input.Text)
+	clearInput()
+	attrDump(raw)
+end)
+
+btn("ATTRS", tabs.SERVER, 324, 172, 44, 20, Color3.fromRGB(150, 90, 150)).MouseButton1Click:Connect(function()
+	lines = {}
+	refresh()
+	allLooseAttrs()
+end)
+
 btn("RUN", tabs.SCRIPT, 4, 192, 44, 20, Color3.fromRGB(45, 120, 70)).MouseButton1Click:Connect(runScript)
 btn("STOP", tabs.SCRIPT, 52, 192, 40, 20, Color3.fromRGB(125, 38, 38)).MouseButton1Click:Connect(stopScript)
 btn("EXAMPLE", tabs.SCRIPT, 96, 192, 56, 20, Color3.fromRGB(150, 110, 70)).MouseButton1Click:Connect(loadRepairExample)
@@ -1516,9 +1607,9 @@ end)
 
 showTab("SERVER")
 
-talk("SERVER TALK INV ready")
+talk("SERVER TALK ATTRS ready")
+talk("SERVER tab: ATTR dumps one token, ATTRS dumps all loose attributes")
 talk("DATA tab: DATA TASK PARTS DUMP LOOSE INV COPY CLEAR")
-talk("Tokens now include !inv#2")
 talk("COPY selects text if clipboard is blocked")
 
 boot.Visible = false
