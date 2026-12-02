@@ -1,4 +1,4 @@
--- SERVER TALK BUILD · step-by-step probe + Lua runner
+-- SERVER TALK BUILD · single command box + Lua runner
 print("[ServerTalkBuild] loading")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -533,6 +533,41 @@ local function runScript(text,asLua)
 	end)
 end
 
+local function normalizeCmd(line,defaultCmd)
+	line=trim(line)
+	if line=="" then return "" end
+	local parts=splitPipe(line)
+	local cmd=trim(parts[1] or ""):upper()
+	if cmd=="ASK" or cmd=="FIRE" or cmd=="ATTR" or cmd=="LOG" or cmd=="WAIT" or cmd=="CLEAR" or cmd=="LUA" then
+		return line
+	end
+	return (defaultCmd or "ASK").." | "..line
+end
+
+local function forceCmd(line,cmd)
+	line=trim(line)
+	if line=="" then return "" end
+	local parts=splitPipe(line)
+	local c=trim(parts[1] or ""):upper()
+	if c=="ASK" or c=="FIRE" or c=="ATTR" or c=="LOG" or c=="WAIT" or c=="CLEAR" or c=="LUA" then
+		parts[1]=cmd
+		return table.concat(parts," | ")
+	end
+	return cmd.." | "..line
+end
+
+local function runSingle(line)
+	line=trim(line)
+	if line=="" then return end
+	runGen=runGen+1
+	local my=runGen
+	status.Text="RUN"
+	task.spawn(function()
+		runLine(line,my)
+		if my==runGen then status.Text="IDLE" end
+	end)
+end
+
 -- UI
 local win=Instance.new("Frame",gui)
 win.Position=UDim2.new(0,8,0,20)
@@ -672,11 +707,10 @@ local function mkBox(parent,x,y,w,h,text)
 	return b
 end
 
--- SERVER page
-local remoteBox=mkBox(serverPage,0,0,188,20,"CompleteCustomerJob")
-local argBox=mkBox(serverPage,192,0,190,20,"!job")
+-- SERVER page: single command box
+local cmdBox=mkBox(serverPage,0,0,382,22,"ASK | PreviewJobParts | !job")
 local hintLbl=Instance.new("TextLabel",serverPage)
-hintLbl.Position=UDim2.fromOffset(0,24)
+hintLbl.Position=UDim2.fromOffset(0,26)
 hintLbl.Size=UDim2.fromOffset(382,28)
 hintLbl.BackgroundTransparency=1
 hintLbl.Font=Enum.Font.Code
@@ -685,26 +719,30 @@ hintLbl.TextWrapped=true
 hintLbl.TextXAlignment=Enum.TextXAlignment.Left
 hintLbl.TextYAlignment=Enum.TextYAlignment.Top
 hintLbl.TextColor3=Color3.fromRGB(150,150,165)
-hintLbl.Text="Tokens: !job !car !loose:Name#N @Name #Installed !inv#N !invjob:Name nil true false numbers \"str\""
+hintLbl.Text="Paste command here. Examples: ASK | PreviewJobParts | !job   or   CompleteCustomerJob | !job\nTokens: !job !car !loose:Name#N @Name #Installed !inv#N !invjob:Name nil true false"
 
-mkBtn(serverPage,"ASK",0,56,58,20,Color3.fromRGB(45,120,70),function()
-	local n=trim(remoteBox.Text)
-	local args,okA=resolveArgs(splitPipe(argBox.Text),1)
-	if not okA then log("[ASK] arg resolve failed") return end
-	if n=="" then log("[ASK] missing remote") return end
-	doAsk(n,args)
+mkBtn(serverPage,"RUN",0,58,58,20,Color3.fromRGB(45,120,70),function()
+	runSingle(normalizeCmd(cmdBox.Text,"ASK"))
 end)
-mkBtn(serverPage,"FIRE",62,56,58,20,Color3.fromRGB(130,80,50),function()
-	local n=trim(remoteBox.Text)
-	local args,okA=resolveArgs(splitPipe(argBox.Text),1)
-	if not okA then log("[FIRE] arg resolve failed") return end
-	if n=="" then log("[FIRE] missing remote") return end
-	doFire(n,args)
+mkBtn(serverPage,"ASK",62,58,58,20,Color3.fromRGB(70,90,160),function()
+	runSingle(forceCmd(cmdBox.Text,"ASK"))
 end)
-mkBtn(serverPage,"ATTR",124,56,58,20,Color3.fromRGB(70,90,160),function()
-	doAttr(trim(argBox.Text))
+mkBtn(serverPage,"FIRE",124,58,58,20,Color3.fromRGB(130,80,50),function()
+	runSingle(forceCmd(cmdBox.Text,"FIRE"))
 end)
-mkBtn(serverPage,"PLAN",186,56,58,20,Color3.fromRGB(90,120,255),function()
+mkBtn(serverPage,"ATTR",186,58,58,20,Color3.fromRGB(90,120,255),function()
+	local line=trim(cmdBox.Text)
+	local parts=splitPipe(line)
+	local cmd=trim(parts[1] or ""):upper()
+	if cmd=="ATTR" then runSingle(line)
+	elseif cmd=="ASK" or cmd=="FIRE" or cmd=="LOG" or cmd=="WAIT" or cmd=="CLEAR" or cmd=="LUA" then
+		parts[1]="ATTR"
+		runSingle(table.concat(parts," | "))
+	else
+		runSingle("ATTR | "..line)
+	end
+end)
+mkBtn(serverPage,"PLAN",248,58,58,20,Color3.fromRGB(90,120,255),function()
 	log("[PLAN] step-by-step")
 	local j,jid=getActiveJob()
 	if not j then
@@ -739,7 +777,7 @@ quick.TextWrapped=true
 quick.TextXAlignment=Enum.TextXAlignment.Left
 quick.TextYAlignment=Enum.TextYAlignment.Top
 quick.TextColor3=Color3.fromRGB(120,120,135)
-quick.Text="SCRIPT tab runs command lines: ASK/FIRE/ATTR/LOG/WAIT/CLEAR/LUA/REPEAT...END\nRUN LUA runs whole script box as Lua. Lua env has log/hint/ask/fire/getData/getActiveJob/inventory/resolveToken."
+quick.Text="RUN executes the command as typed (defaults to ASK if no command). ASK/FIRE/ATTR force that command.\nSCRIPT tab for multi-line scripts. RUN LUA runs script box as Lua."
 
 -- SCRIPT page
 local scriptBox=mkBox(scriptPage,0,0,382,86,"LOG | EXAMPLE\nASK | PreviewJobParts | !job\n-- LUA example below:\n-- LUA | log('job', select(2,getActiveJob()))")
@@ -908,8 +946,8 @@ paint=function()
 end
 
 log("SERVER TALK BUILD ready")
-log("Tabs: SERVER / SCRIPT / DATA")
-log("SCRIPT supports ASK/FIRE/ATTR/LOG/WAIT/CLEAR/LUA/REPEAT and RUN LUA button")
+log("Single command box on SERVER tab")
+log("Paste: ASK | PreviewJobParts | !job")
 hint("Start with DATA -> JOB or PLAN, then do one step at a time")
 boot.Visible=false
 
