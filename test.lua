@@ -1,5 +1,5 @@
--- JOB DRAFT 01 · offers -> accept -> preview
-print("[JobDraft01] loading")
+-- JOB DRAFT 01F · offers -> accept -> preview
+print("[JobDraft01F] loading")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
 local UIS=game:GetService("UserInputService")
@@ -39,7 +39,7 @@ local function log(s)
 end
 
 local function val(v,depth)
-	depth=depth or 0
+	if type(depth)~="number" then depth=0 end
 	if depth>2 then return "<deep>" end
 	if type(v)~="table" then return tostring(v) end
 	local o,s=pcall(function()
@@ -61,7 +61,8 @@ local function fmtRet(...)
 	if n==0 then return "nil" end
 	local out={}
 	for i=1,math.min(n,4) do
-		out[#out+1]="r"..i.."="..val(select(i,...))
+		local x=select(i,...)
+		out[#out+1]="r"..i.."="..val(x)
 	end
 	return table.concat(out," ")
 end
@@ -205,7 +206,7 @@ local function ask(name,...)
 end
 
 local function draft(my)
-	log("[DRAFT 01] start")
+	log("[DRAFT 01F] start")
 
 	local jobs=collectActiveJobs()
 
@@ -279,7 +280,7 @@ head.Active=true
 Instance.new("UICorner",head).CornerRadius=UDim.new(0,8)
 
 local title=Instance.new("TextLabel",head)
-title.Text="JOB DRAFT 01"
+title.Text="JOB DRAFT 01F"
 title.Position=UDim2.fromOffset(8,0)
 title.Size=UDim2.fromOffset(100,26)
 title.BackgroundTransparency=1
@@ -422,7 +423,7 @@ paint=function()
 	if logBox.Text~=s then logBox.Text=s end
 end
 
-log("JOB DRAFT 01 ready")
+log("JOB DRAFT 01F ready")
 log("Flow: offers -> accept first -> wait -> preview")
 log("Click START DRAFT")
 boot.Visible=false
