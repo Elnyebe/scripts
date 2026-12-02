@@ -1,4 +1,4 @@
--- SERVER TALK BUILD · single command box + Lua runner
+-- SERVER TALK BUILD · single command box + Lua runner (no setfenv)
 print("[ServerTalkBuild] loading")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -412,25 +412,36 @@ local function doAttr(tok)
 end
 
 local function runLua(code)
-	local fn,compileErr=(loadstring or load)(code,"ServerTalkLua")
+	local wrapper="return function(log,hint,ask,fire,getData,getActiveJob,getCar,looseRoot,inventory,resolveToken,val,fget,arr,canon,Players,RS,WS,pl,playerGui,print)\n"..tostring(code).."\nend"
+	local fn,compileErr=(loadstring or load)(wrapper,"ServerTalkLua")
 	if not fn then
 		log("[LUA] compile err: "..tostring(compileErr))
 		return false
 	end
-	local env=setmetatable({
-		game=game,workspace=WS,script=script,
-		Players=Players,RS=RS,WS=WS,pl=pl,playerGui=playerGui,
-		log=log,hint=hint,ask=doAsk,fire=doFire,
-		findRemote=findRemote,resolveToken=resolveToken,getData=getData,
-		getActiveJob=getActiveJob,getCar=getCar,looseRoot=looseRoot,inventory=inventory,
-		print=function(...) local t={} for i=1,select("#",...) do t[#t+1]=tostring(select(i,...)) end log("[PRINT] "..table.concat(t," ")) end,
-	},{__index=_G})
-	if type(setfenv)=="function" then pcall(setfenv,fn,env) end
-	local o,a,b,c,d=pcall(fn)
+
+	local okWrap,runner=pcall(fn)
+	if not okWrap or type(runner)~="function" then
+		log("[LUA] wrapper err: "..tostring(runner))
+		return false
+	end
+
+	local function guiPrint(...)
+		local t={}
+		for i=1,select("#",...) do t[#t+1]=tostring(select(i,...)) end
+		log("[PRINT] "..table.concat(t," "))
+	end
+
+	local o,a,b,c,d=pcall(
+		runner,
+		log,hint,doAsk,doFire,getData,getActiveJob,getCar,looseRoot,inventory,resolveToken,
+		val,fget,arr,canon,Players,RS,WS,pl,playerGui,guiPrint
+	)
+
 	if not o then
 		log("[LUA] err: "..tostring(a))
 		return false
 	end
+
 	if a~=nil or b~=nil or c~=nil or d~=nil then
 		log("[LUA] ret: "..fmtRet(a,b,c,d))
 	else
@@ -707,7 +718,6 @@ local function mkBox(parent,x,y,w,h,text)
 	return b
 end
 
--- SERVER page: single command box
 local cmdBox=mkBox(serverPage,0,0,382,22,"ASK | PreviewJobParts | !job")
 local hintLbl=Instance.new("TextLabel",serverPage)
 hintLbl.Position=UDim2.fromOffset(0,26)
@@ -779,7 +789,6 @@ quick.TextYAlignment=Enum.TextYAlignment.Top
 quick.TextColor3=Color3.fromRGB(120,120,135)
 quick.Text="RUN executes the command as typed (defaults to ASK if no command). ASK/FIRE/ATTR force that command.\nSCRIPT tab for multi-line scripts. RUN LUA runs script box as Lua."
 
--- SCRIPT page
 local scriptBox=mkBox(scriptPage,0,0,382,86,"LOG | EXAMPLE\nASK | PreviewJobParts | !job\n-- LUA example below:\n-- LUA | log('job', select(2,getActiveJob()))")
 local delayBox=mkBox(scriptPage,0,90,48,18,"0.2")
 
@@ -816,7 +825,6 @@ scriptHint.TextXAlignment=Enum.TextXAlignment.Left
 scriptHint.TextColor3=Color3.fromRGB(120,120,135)
 scriptHint.Text="Commands: ASK|remote|args  FIRE|remote|args  ATTR|token  LOG|msg  WAIT|sec  CLEAR  LUA|code  REPEAT|n..END"
 
--- DATA page
 local function dumpInv()
 	local inv=inventory()
 	if #inv==0 then log("[INV] empty/unavailable") return end
@@ -923,7 +931,6 @@ mkBtn(head,"X",360,3,24,20,Color3.fromRGB(125,38,38),function()
 	gui:Destroy()
 end)
 
--- drag
 local dragging,ds,sp
 head.InputBegan:Connect(function(inp)
 	if inp.UserInputType~=Enum.UserInputType.MouseButton1 and inp.UserInputType~=Enum.UserInputType.Touch then return end
